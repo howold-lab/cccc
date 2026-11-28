@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { GroupMeta, LedgerEvent, Task } from "../../types";
 import { boardTask } from "./useTaskOverviewData";
 
-const api = vi.hoisted(() => ({ pages: vi.fn(), tail: vi.fn() }));
+const api = vi.hoisted(() => ({ pages: vi.fn(), tail: vi.fn(), send: vi.fn() }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -17,7 +17,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("../../services/api/tasks", () => ({ fetchTaskPages: api.pages }));
 vi.mock("../../services/api/messaging", () => ({ fetchLedgerTail: api.tail }));
 vi.mock("../../services/api/actors", () => ({ fetchActors: vi.fn() }));
-vi.mock("../../services/api/context", () => ({ fetchContext: vi.fn() }));
+vi.mock("../../services/api/context", () => ({ fetchContext: vi.fn(), sendMessage: api.send }));
 vi.mock("../../services/api/pendingReplies", () => ({
   fetchPendingReplySummary: vi.fn(),
   fetchPendingReplies: vi.fn(),
@@ -98,6 +98,7 @@ beforeEach(() => {
     task({ id: "T3", title: "Sub step", status: "planned", parent_id: "T2" }),
   ];
   pagesFor.live = [];
+  api.send.mockResolvedValue({ ok: true, result: { event: { id: "d1" } } });
   api.pages.mockImplementation(async (groupId: string) => ({
     ok: true,
     result: { pages: { planned: { tasks: pagesFor[groupId] ?? [] } }, tasksVersion: "1" },
@@ -156,6 +157,10 @@ it("shows top-level tasks across Groups, with why a stuck one waits", async () =
   expect(host.textContent).not.toContain("Sub step");
 
   act(() => stuck.querySelector<HTMLButtonElement>("[data-board-task]")!.click());
+  await flush();
+  expect(host.querySelector("[data-task-drawer]")!.textContent).toContain("Price image");
+
+  act(() => host.querySelector<HTMLButtonElement>("[data-task-drawer-open-group]")!.click());
   expect(onOpenGroup).toHaveBeenCalledWith("kb");
 });
 
@@ -177,7 +182,7 @@ it("filters to stuck tasks only", async () => {
   expect(host.querySelector('[data-board-column="stuck"]')).not.toBeNull();
 });
 
-it("opens a task's own detail when the page can", async () => {
+it("opens the context drawer on click and lets the user jump to the raw form or send a decision", async () => {
   const onOpenTask = vi.fn();
   act(() =>
     root.render(<TaskOverviewPage groups={groups} onOpenGroup={vi.fn()} onOpenTask={onOpenTask} />),
@@ -188,5 +193,10 @@ it("opens a task's own detail when the page can", async () => {
   act(() =>
     host.querySelector<HTMLButtonElement>('[data-board-column="stuck"] [data-board-task]')!.click(),
   );
+  await flush();
+  expect(host.querySelector("[data-task-drawer]")).not.toBeNull();
+  expect(onOpenTask).not.toHaveBeenCalled();
+
+  act(() => host.querySelector<HTMLButtonElement>("[data-task-drawer-open-form]")!.click());
   expect(onOpenTask).toHaveBeenCalledWith("kb", "T1");
 });

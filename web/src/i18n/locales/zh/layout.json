@@ -579,6 +579,24 @@
         "sending": "发送中…",
         "sent": "已发送",
         "failed": "没发出去，重试"
+      },
+      "drawer": {
+        "editForm": "编辑表单",
+        "context": "任务背景与说明",
+        "outcome": "当前结果",
+        "noNotes": "暂无补充背景说明。",
+        "steps": "执行步骤",
+        "recentChat": "组内最近聊天",
+        "noRecentChat": "暂无最近聊天记录。",
+        "you": "你",
+        "placeholder": "给 {{target}} 输入你的决定、补充信息或下一步指令…（Enter 发送）",
+        "sendDecision": "发送决定",
+        "sentToAssignee": "已发给 {{group}} · {{assignee}}",
+        "sentToGroup": "已发给 {{group}}",
+        "quickContinue": "继续推进",
+        "quickFollowRec": "按推荐方案处理",
+        "quickPause": "先暂停这个任务",
+        "quickStatus": "汇报一下当前进展"
       }
     },
     "reply": "回复",

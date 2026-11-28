@@ -579,6 +579,24 @@
         "sending": "送信中…",
         "sent": "送信済み",
         "failed": "送れませんでした。再試行"
+      },
+      "drawer": {
+        "editForm": "フォーム編集",
+        "context": "背景とメモ",
+        "outcome": "結果",
+        "noNotes": "メモはまだありません。",
+        "steps": "手順",
+        "recentChat": "最近のチャット",
+        "noRecentChat": "最近のチャットはありません。",
+        "you": "あなた",
+        "placeholder": "{{target}} へ決定や指示を入力…（Enter で送信）",
+        "sendDecision": "決定を送信",
+        "sentToAssignee": "{{group}} · {{assignee}} に送信しました",
+        "sentToGroup": "{{group}} に送信しました",
+        "quickContinue": "このまま進めて",
+        "quickFollowRec": "推奨案で進めて",
+        "quickPause": "いったん保留にして",
+        "quickStatus": "現在の進捗を教えて"
       }
     },
     "reply": "返信",

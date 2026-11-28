@@ -1712,3 +1712,78 @@
 :root[data-ui-style="lcd"] [data-unattended-state] {
   color: var(--lcd-ink);
 }
+
+/* Task detail slide-over drawer: readable context, steps, and decision composer. */
+:root[data-ui-style="lcd"] [data-task-drawer] {
+  border-left: 1px solid var(--lcd-rule);
+  background: var(--lcd-bg);
+  color: var(--lcd-ink);
+  box-shadow: -16px 0 40px -20px rgba(0, 0, 0, 0.55);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-header] {
+  border-bottom: 1px solid var(--lcd-sep);
+  background: var(--lcd-raised);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-footer] {
+  border-top: 1px solid var(--lcd-sep);
+  background: var(--lcd-raised);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-card] {
+  border: 1px solid var(--lcd-rule);
+  background: color-mix(in srgb, var(--lcd-raised) 70%, var(--lcd-bg));
+  color: var(--lcd-ink);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-status] {
+  background: var(--lcd-panel-2);
+  color: var(--lcd-dim);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-status="active"] {
+  background: color-mix(in srgb, var(--lcd-accent) 16%, transparent);
+  color: var(--lcd-ink-strong);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-status="stuck"] {
+  background: color-mix(in srgb, var(--lcd-danger) 14%, transparent);
+  color: var(--lcd-danger);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-status="done"] {
+  background: rgba(62, 207, 142, 0.14);
+  color: #3ecf8e;
+}
+:root[data-ui-style="lcd"] [data-task-step="done"] {
+  color: var(--lcd-muted);
+  text-decoration: line-through;
+}
+:root[data-ui-style="lcd"] [data-task-step="in_progress"] {
+  color: var(--lcd-ink-strong);
+  font-weight: 500;
+}
+:root[data-ui-style="lcd"] [data-task-step-icon="done"] {
+  color: #3ecf8e;
+  text-decoration: none;
+}
+:root[data-ui-style="lcd"] [data-task-step-icon="in_progress"] {
+  color: var(--lcd-accent);
+}
+:root[data-ui-style="lcd"] [data-task-step-icon="pending"] {
+  color: var(--lcd-muted);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-input] {
+  border: 1px solid var(--lcd-rule-strong);
+  background: var(--lcd-bg);
+  color: var(--lcd-ink-strong);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-input]:focus {
+  border-color: color-mix(in srgb, var(--lcd-accent) 60%, var(--lcd-rule-strong));
+}
+:root[data-ui-style="lcd"] [data-task-drawer-input]::placeholder {
+  color: var(--lcd-muted);
+}
+:root[data-ui-style="lcd"] [data-task-drawer-send] {
+  border: 0;
+  background: linear-gradient(135deg, var(--lcd-accent), #8b6dff);
+  color: #fff;
+}
+:root[data-ui-style="lcd"] [data-task-drawer-send]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

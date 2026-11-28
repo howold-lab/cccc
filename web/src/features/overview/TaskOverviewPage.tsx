@@ -6,6 +6,7 @@ import { Button } from "../../components/ui/button";
 import { IconButton } from "../../components/ui/icon-button";
 import type { GroupMeta } from "../../types";
 import { findTaskGaps } from "./taskGapModel";
+import { TaskDetailDrawer } from "./TaskDetailDrawer";
 import { TaskGapList } from "./TaskGapList";
 import { useTaskOverviewData, type BoardColumn, type BoardTask } from "./useTaskOverviewData";
 
@@ -110,6 +111,17 @@ export function TaskOverviewPage({
   const data = useTaskOverviewData(groups);
   const [groupFilter, setGroupFilter] = useState("");
   const [onlyStuck, setOnlyStuck] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<{ groupId: string; taskId: string } | null>(null);
+  const selectedEntry = useMemo(
+    () =>
+      selectedKey
+        ? data.tasks.find(
+            (entry) =>
+              entry.groupId === selectedKey.groupId && entry.task.id === selectedKey.taskId,
+          ) ?? null
+        : null,
+    [data.tasks, selectedKey],
+  );
   const titles = useMemo(
     () =>
       Object.fromEntries(groups.map((group) => [group.group_id, group.title || group.group_id])),
@@ -223,9 +235,7 @@ export function TaskOverviewPage({
                         entry={entry}
                         groupTitle={titles[entry.groupId] ?? entry.groupId}
                         onOpen={() =>
-                          onOpenTask
-                            ? onOpenTask(entry.groupId, entry.task.id)
-                            : onOpenGroup(entry.groupId)
+                          setSelectedKey({ groupId: entry.groupId, taskId: entry.task.id })
                         }
                       />
                     ))}
@@ -236,6 +246,27 @@ export function TaskOverviewPage({
           })}
         </div>
       </div>
+
+      {selectedEntry ? (
+        <TaskDetailDrawer
+          entry={selectedEntry}
+          groupTitle={titles[selectedEntry.groupId] ?? selectedEntry.groupId}
+          readOnly={readOnly}
+          onClose={() => setSelectedKey(null)}
+          onOpenGroup={(groupId) => {
+            setSelectedKey(null);
+            onOpenGroup(groupId);
+          }}
+          onOpenForm={
+            onOpenTask
+              ? (groupId, taskId) => {
+                  setSelectedKey(null);
+                  onOpenTask(groupId, taskId);
+                }
+              : undefined
+          }
+        />
+      ) : null}
     </div>
   );
 }

@@ -579,6 +579,24 @@
         "sending": "Sending…",
         "sent": "Sent",
         "failed": "Not sent, retry"
+      },
+      "drawer": {
+        "editForm": "Edit form",
+        "context": "Context & notes",
+        "outcome": "Outcome",
+        "noNotes": "No notes recorded yet.",
+        "steps": "Steps",
+        "recentChat": "Recent group chat",
+        "noRecentChat": "No recent chat messages.",
+        "you": "You",
+        "placeholder": "Send your decision or next instruction to {{target}}… (Enter to send)",
+        "sendDecision": "Send decision",
+        "sentToAssignee": "Sent to {{group}} · {{assignee}}",
+        "sentToGroup": "Sent to {{group}}",
+        "quickContinue": "Go ahead",
+        "quickFollowRec": "Follow the recommendation",
+        "quickPause": "Pause this task for now",
+        "quickStatus": "Share a quick progress update"
       }
     },
     "reply": "Reply",

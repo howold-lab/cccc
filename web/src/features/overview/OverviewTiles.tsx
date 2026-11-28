@@ -413,7 +413,7 @@ export function ControlTile({
 
   return (
     <section
-      className="flex min-w-0 flex-col justify-between gap-4 overflow-hidden px-[18px] py-4"
+      className="flex min-w-0 flex-col gap-3.5 overflow-hidden px-[18px] py-4"
       data-overview-tile="control"
     >
       <div className="grid gap-3.5" data-overview-runtime-section>
