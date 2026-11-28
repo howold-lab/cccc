@@ -709,7 +709,14 @@
       "on": "开着",
       "off": "关着",
       "onDesc": "Chet 按推荐替你回复和答选择卡，事后都能改判",
-      "offDesc": "所有选择都等你来定。打开后 Chet 按推荐替你选，事后告诉你"
+      "offDesc": "所有选择都等你来定。打开后 Chet 按推荐替你选，事后告诉你",
+      "runtime": "运行引擎",
+      "runtimeTotal": "共 {{count}} 组",
+      "idleSection": "空闲",
+      "claudeQuotaCompact": "Claude 额度 · 5h {{five}}% · 7d {{seven}}%",
+      "agyQuota": "Antigravity 额度",
+      "agyQuotaWaiting": "已开启采集，新开或重启任一 agy agent 后自动显示额度",
+      "agyQuotaNotConfigured": "未配置 agy statusLine 采集"
     }
   },
   "sections": {

@@ -1549,73 +1549,165 @@
   opacity: 0.5;
 }
 
-/* Agent badges overlap like a stack; busy ones glow, idle and stopped ones fade back. */
-:root[data-ui-style="lcd"] [data-overview-avatar] {
-  margin-left: -8px;
-  border: 2px solid color-mix(in srgb, var(--lcd-raised) 70%, var(--lcd-bg));
-  color: #fff;
-  transition:
-    transform 0.12s,
-    opacity 0.12s;
+/* Agent list & quiet strip: restrained monochrome surfaces with tiny semantic dots. */
+:root[data-ui-style="lcd"] [data-overview-agent-list] [data-overview-agent] {
+  border: 1px solid transparent;
+  background: transparent;
 }
-:root[data-ui-style="lcd"] [data-overview-avatar]:first-child {
-  margin-left: 0;
-}
-:root[data-ui-style="lcd"] [data-overview-avatar]:hover {
-  z-index: 1;
-  transform: translateY(-2px);
-  opacity: 1;
-  filter: none;
-}
-:root[data-ui-style="lcd"] :is([data-overview-avatar="working"], [data-overview-avatar="waiting"]) {
-  z-index: 1;
-  box-shadow:
-    0 0 0 2px var(--lcd-accent),
-    0 0 14px 2px color-mix(in srgb, var(--lcd-accent) 55%, transparent);
-}
-:root[data-ui-style="lcd"] [data-overview-avatar="stuck"] {
-  z-index: 1;
-  box-shadow: 0 0 0 2px var(--lcd-wait);
-}
-:root[data-ui-style="lcd"] :is([data-overview-avatar="idle"], [data-overview-avatar="stopped"]) {
-  opacity: 0.38;
-  filter: grayscale(0.6);
+:root[data-ui-style="lcd"] [data-overview-agent-list] [data-overview-agent]:hover {
+  border-color: var(--lcd-rule);
+  background: var(--lcd-panel-2);
 }
 :root[data-ui-style="lcd"] [data-overview-agent-now] {
-  color: var(--lcd-ink);
-}
-:root[data-ui-style="lcd"] [data-overview-agent]:hover [data-overview-agent-now] {
   color: var(--lcd-ink-strong);
+}
+:root[data-ui-style="lcd"] [data-overview-agent-detail] {
+  color: var(--lcd-dim);
 }
 :root[data-ui-style="lcd"] [data-overview-agent-dot] {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 7px;
   border-radius: 50%;
-  background: var(--lcd-accent);
-  vertical-align: 2px;
+  background: var(--lcd-muted);
 }
-:root[data-ui-style="lcd"] [data-overview-agent="stuck"] [data-overview-agent-dot] {
-  background: var(--lcd-wait);
+:root[data-ui-style="lcd"] [data-overview-agent-dot="working"] {
+  background: #3ecf8e;
+  box-shadow: 0 0 0 3px rgba(62, 207, 142, 0.16);
+}
+:root[data-ui-style="lcd"] [data-overview-agent-dot="waiting"] {
+  background: var(--lcd-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lcd-accent) 18%, transparent);
+}
+:root[data-ui-style="lcd"] [data-overview-agent-dot="stuck"] {
+  background: #e6a23c;
+  box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.18);
+}
+:root[data-ui-style="lcd"] [data-overview-agent-dot="stopped"] {
+  background: transparent;
+  border: 1.5px solid var(--lcd-rule-strong);
 }
 :root[data-ui-style="lcd"] [data-overview-agent-none] {
   color: var(--lcd-dim);
 }
+:root[data-ui-style="lcd"] [data-overview-runtime-tag] {
+  background: var(--lcd-panel-2);
+  color: var(--lcd-muted);
+  border: 1px solid var(--lcd-rule);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-tag="primary"] {
+  background: color-mix(in srgb, var(--lcd-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--lcd-accent) 32%, transparent);
+  color: var(--lcd-ink);
+}
+:root[data-ui-style="lcd"] [data-overview-quiet-list] {
+  border-top: 1px solid var(--lcd-sep);
+}
+:root[data-ui-style="lcd"] [data-overview-quiet] {
+  border: 1px solid var(--lcd-rule);
+  background: transparent;
+  color: var(--lcd-muted);
+}
+:root[data-ui-style="lcd"] [data-overview-quiet]:hover {
+  border-color: var(--lcd-rule-strong);
+  background: var(--lcd-panel-2);
+  color: var(--lcd-ink);
+}
 
-/* The unattended tile's switch is a full-size toggle rather than the status-line pill. */
+/* Control tile: runtime bar + inline unattended switch. */
+:root[data-ui-style="lcd"] [data-overview-runtime-bar] {
+  background: var(--lcd-panel-2);
+  gap: 2px;
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-seg="primary"] {
+  background: linear-gradient(90deg, var(--lcd-accent), #8b6dff);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-seg="secondary"] {
+  background: var(--lcd-rule-strong);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-pill] {
+  border: 1px solid var(--lcd-rule);
+  background: var(--lcd-panel-2);
+  color: var(--lcd-dim);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-pill="primary"] {
+  border-color: color-mix(in srgb, var(--lcd-accent) 38%, transparent);
+  background: color-mix(in srgb, var(--lcd-accent) 13%, transparent);
+  color: var(--lcd-ink-strong);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-dot] {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lcd-muted);
+}
+:root[data-ui-style="lcd"] [data-overview-runtime-pill="primary"] [data-overview-runtime-dot] {
+  background: var(--lcd-accent);
+}
+:root[data-ui-style="lcd"] [data-overview-control-divider] {
+  border-top: 1px solid var(--lcd-sep);
+}
+:root[data-ui-style="lcd"] [data-agy-quota][data-stale] {
+  opacity: 0.55;
+}
+:root[data-ui-style="lcd"] [data-agy-bucket-name] {
+  color: var(--lcd-dim);
+}
+:root[data-ui-style="lcd"] [data-agy-bucket-pct] {
+  color: var(--lcd-ink-strong);
+}
+:root[data-ui-style="lcd"] [data-agy-bucket][data-tone="mid"] [data-agy-bucket-pct] {
+  color: #e6a23c;
+}
+:root[data-ui-style="lcd"] [data-agy-bucket][data-tone="hot"] [data-agy-bucket-pct] {
+  color: var(--lcd-danger);
+}
+:root[data-ui-style="lcd"] [data-agy-quota-track] {
+  background: var(--lcd-panel-2);
+}
+:root[data-ui-style="lcd"] [data-agy-quota-fill] {
+  background: linear-gradient(90deg, var(--lcd-accent), #8b6dff);
+  transition: width 0.35s ease;
+}
+:root[data-ui-style="lcd"] [data-agy-bucket][data-tone="mid"] [data-agy-quota-fill] {
+  background: #e6a23c;
+}
+:root[data-ui-style="lcd"] [data-agy-bucket][data-tone="hot"] [data-agy-quota-fill] {
+  background: var(--lcd-danger);
+}
+
+/* Soft accent resend button inside the no-reply card (replaces harsh solid white). */
+:root[data-ui-style="lcd"] [data-overview-ask-resend] {
+  border: 1px solid color-mix(in srgb, var(--lcd-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--lcd-accent) 16%, transparent);
+  color: var(--lcd-ink-strong);
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+:root[data-ui-style="lcd"] [data-overview-ask-resend]:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--lcd-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--lcd-accent) 24%, transparent);
+}
+:root[data-ui-style="lcd"] [data-overview-ask-resend]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The control tile's unattended switch sits compactly inline with its title. */
 :root[data-ui-style="lcd"] [data-overview-tile] [data-unattended-track] {
-  width: 48px;
-  height: 28px;
+  width: 40px;
+  height: 22px;
 }
 :root[data-ui-style="lcd"] [data-overview-tile] [data-unattended-knob] {
-  top: 4px;
-  left: 4px;
-  width: 20px;
-  height: 20px;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
 }
 :root[data-ui-style="lcd"] [data-overview-tile] [data-unattended="on"] [data-unattended-knob] {
-  transform: translateX(20px);
+  transform: translateX(18px);
 }
 :root[data-ui-style="lcd"] [data-unattended-state] {
   color: var(--lcd-ink);

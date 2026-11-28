@@ -103,11 +103,12 @@ beforeEach(() => {
               {
                 id: "maintainer",
                 title: "Maintainer",
+                runtime: "antigravity",
                 running: true,
                 effective_working_state: "working",
               },
             ]
-          : [{ id: "watcher", running: false }],
+          : [{ id: "watcher", runtime: "claude", running: false }],
     },
   }));
   api.context.mockImplementation(async (groupId: string) => ({
@@ -189,18 +190,19 @@ it("counts a user message no agent has answered for two hours as waiting", async
   expect(onOpenPending).toHaveBeenCalledWith("ops");
 });
 
-it("shows what each agent is doing and opens its Group", async () => {
+it("shows what each agent is doing, lists idle ones quietly, and summarises runtimes", async () => {
   const { onOpenGroup } = await render();
 
   const working = host.querySelector<HTMLButtonElement>('[data-overview-agent="working"]')!;
   expect(working.textContent).toContain("Maintainer");
   expect(working.textContent).toContain("Sorting 51 missed questions");
-  const avatars = [...host.querySelectorAll("[data-overview-avatar]")];
-  expect(avatars.map((item) => item.getAttribute("data-overview-avatar"))).toEqual([
-    "working",
-    "stopped",
-  ]);
-  expect(avatars[1].getAttribute("title")).toContain("watcher");
+  expect(working.textContent).toContain("agy");
+
+  const quiet = host.querySelector<HTMLButtonElement>('[data-overview-quiet="stopped"]')!;
+  expect(quiet.getAttribute("title")).toContain("watcher");
+
+  const pills = [...host.querySelectorAll("[data-overview-runtime-pill]")];
+  expect(pills.map((item) => item.textContent)).toEqual(["Antigravity (agy)1", "Claude1"]);
 
   act(() => working.click());
   expect(onOpenGroup).toHaveBeenCalledWith("kb");

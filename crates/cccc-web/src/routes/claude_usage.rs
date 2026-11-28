@@ -12,12 +12,136 @@ use crate::AppState;
 use crate::api::{ApiResult, success};
 
 pub(super) fn routes() -> Router<AppState> {
-    Router::new().route("/api/v1/usage/claude-limits", get(get_claude_limits))
+    Router::new()
+        .route("/api/v1/usage/claude-limits", get(get_claude_limits))
+        .route(
+            "/api/v1/usage/antigravity-limits",
+            get(get_antigravity_limits),
+        )
 }
 
 async fn get_claude_limits() -> ApiResult {
     let root = usage_root();
     Ok(success(read_limits(root.as_deref())))
+}
+
+async fn get_antigravity_limits() -> ApiResult {
+    let cli_root = antigravity_cli_root();
+    let state_override = std::env::var_os("ANTIGRAVITY_USAGE_STATE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    Ok(success(read_antigravity_limits(
+        cli_root.as_deref(),
+        state_override.as_deref(),
+    )))
+}
+
+fn antigravity_cli_root() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("GEMINI_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(root).join("antigravity-cli"));
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".gemini").join("antigravity-cli"))
+}
+
+fn is_antigravity_statusline_configured(cli_root: Option<&Path>) -> bool {
+    let Some(settings) = cli_root.and_then(|root| read_json(&root.join("settings.json"))) else {
+        return false;
+    };
+    let Some(sl) = settings.get("statusLine").and_then(Value::as_object) else {
+        return false;
+    };
+    let enabled = sl.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let has_command = sl
+        .get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|cmd| !cmd.trim().is_empty());
+    enabled && has_command
+}
+
+fn read_antigravity_limits(cli_root: Option<&Path>, state_override: Option<&Path>) -> Value {
+    let configured = is_antigravity_statusline_configured(cli_root);
+    let state_path = state_override
+        .map(Path::to_path_buf)
+        .or_else(|| cli_root.map(|root| root.join("usage").join("state.json")));
+    let Some(state) = state_path.as_deref().and_then(read_json) else {
+        return json!({
+            "configured": configured,
+            "observed_at": Value::Null,
+            "plan_tier": Value::Null,
+            "email": Value::Null,
+            "model": Value::Null,
+            "buckets": [],
+        });
+    };
+
+    let model = state
+        .get("model")
+        .and_then(|m| {
+            m.get("display_name")
+                .or_else(|| m.get("id"))
+                .and_then(Value::as_str)
+                .or_else(|| m.as_str())
+        })
+        .filter(|s| !s.is_empty())
+        .map(|s| Value::String(s.to_owned()))
+        .unwrap_or(Value::Null);
+
+    let mut buckets = Vec::new();
+    if let Some(quota) = state.get("quota").and_then(Value::as_object) {
+        let mut entries: Vec<(&String, &Value)> = quota.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (id, entry) in entries {
+            let Some(obj) = entry.as_object() else {
+                continue;
+            };
+            let disabled = obj.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+            let remaining_fraction = obj
+                .get("remaining_fraction")
+                .and_then(Value::as_f64)
+                .map(|v| v.clamp(0.0, 1.0));
+            let remaining_pct = remaining_fraction
+                .map(|f| Value::from((f * 100.0).round() as i64))
+                .unwrap_or(Value::Null);
+            let used_pct = remaining_fraction
+                .map(|f| Value::from(((1.0 - f) * 100.0).round() as i64))
+                .unwrap_or(Value::Null);
+            let remaining_amount = obj
+                .get("remaining_amount")
+                .filter(|v| v.is_number())
+                .cloned()
+                .unwrap_or(Value::Null);
+            let reset_at = obj
+                .get("reset_time")
+                .or_else(|| obj.get("reset_at"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::String(s.to_owned()))
+                .unwrap_or(Value::Null);
+            let reset_in_seconds = obj
+                .get("reset_in_seconds")
+                .filter(|v| v.is_number())
+                .cloned()
+                .unwrap_or(Value::Null);
+            buckets.push(json!({
+                "id": id,
+                "remaining_pct": remaining_pct,
+                "used_pct": used_pct,
+                "remaining_amount": remaining_amount,
+                "reset_at": reset_at,
+                "reset_in_seconds": reset_in_seconds,
+                "disabled": disabled,
+            }));
+        }
+    }
+
+    json!({
+        "configured": configured || !buckets.is_empty(),
+        "observed_at": text(&state, "observed_at"),
+        "plan_tier": text(&state, "plan_tier"),
+        "email": text(&state, "email"),
+        "model": model,
+        "buckets": buckets,
+    })
 }
 
 /// The same rule as the skill's `usage_lib_usage_root`: `CLAUDE_USAGE_ROOT`, else
@@ -169,5 +293,47 @@ mod tests {
         let result = read_limits(Some(dir.path()));
         assert_eq!(result["accounts"][0]["directory"], "default");
         assert_eq!(result["accounts"][0]["five_hour"]["used_pct"], 5);
+    }
+
+    #[test]
+    fn reads_antigravity_limits_and_configuration_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(
+            read_antigravity_limits(Some(root), None)["configured"],
+            false
+        );
+
+        write(
+            &root.join("settings.json"),
+            json!({"statusLine": {"type": "command", "command": "~/.gemini/antigravity-cli/statusline-record.sh", "enabled": true}}),
+        );
+        let empty = read_antigravity_limits(Some(root), None);
+        assert_eq!(empty["configured"], true);
+        assert_eq!(empty["buckets"], json!([]));
+
+        write(
+            &root.join("usage/state.json"),
+            json!({
+                "observed_at": "2026-11-28T03:00:00Z",
+                "plan_tier": "Pro",
+                "email": "dev@example.com",
+                "model": {"display_name": "Gemini 4 Neon (Medium)"},
+                "quota": {
+                    "gemini-weekly": {
+                        "remaining_fraction": 0.9378,
+                        "reset_time": "2026-12-04T07:50:32Z",
+                        "reset_in_seconds": 560580
+                    }
+                }
+            }),
+        );
+        let filled = read_antigravity_limits(Some(root), None);
+        assert_eq!(filled["configured"], true);
+        assert_eq!(filled["plan_tier"], "Pro");
+        assert_eq!(filled["model"], "Gemini 4 Neon (Medium)");
+        assert_eq!(filled["buckets"][0]["id"], "gemini-weekly");
+        assert_eq!(filled["buckets"][0]["remaining_pct"], 94);
+        assert_eq!(filled["buckets"][0]["used_pct"], 6);
     }
 }

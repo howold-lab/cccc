@@ -6,8 +6,8 @@ import { IconButton } from "../../components/ui/icon-button";
 import type { GroupMeta } from "../../types";
 import { OverviewAsk } from "./OverviewAsk";
 import { isBusy } from "./agentModel";
-import { AgentsTile, QuotaTile, UnattendedTile } from "./OverviewTiles";
-import { useClaudeLimits } from "./useClaudeLimits";
+import { AgentsTile, ControlTile } from "./OverviewTiles";
+import { useAntigravityLimits, useClaudeLimits } from "./useClaudeLimits";
 import { DecidedForYou, UnattendedRules } from "./Unattended";
 import { useOverviewData, type OverviewActivity } from "./useOverviewData";
 
@@ -83,6 +83,7 @@ export function OverviewPage({
   );
   const busyCount = data.agents.filter(isBusy).length;
   const limits = useClaudeLimits();
+  const agyLimits = useAntigravityLimits();
   const isDark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
@@ -166,10 +167,14 @@ export function OverviewPage({
             onOpenTasks={() => onOpenTasks?.()}
           />
 
-          <div className="grid gap-3.5 md:grid-cols-[1.15fr_1.15fr_0.9fr]" data-overview-tiles>
-            <QuotaTile limits={limits} />
+          <div className="grid gap-3.5 md:grid-cols-[1.65fr_1fr]" data-overview-tiles>
             <AgentsTile agents={data.agents} titles={titles} onOpenGroup={onOpenGroup} />
-            <UnattendedTile readOnly={readOnly} />
+            <ControlTile
+              agents={data.agents}
+              limits={limits}
+              agyLimits={agyLimits}
+              readOnly={readOnly}
+            />
           </div>
 
           <UnattendedRules />

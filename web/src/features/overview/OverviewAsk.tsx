@@ -6,7 +6,7 @@ import { sendMessage } from "../../services/api/context";
 import { fetchLedgerTail } from "../../services/api/messaging";
 import type { ChatMessageData, GroupMeta, LedgerEvent } from "../../types";
 import { newClientId } from "../../utils/clientId";
-import { groupColor, groupInitial, groupShortName } from "./groupBadge";
+import { groupShortName } from "./groupBadge";
 import { answersTo, LAST_ASKED_KEY, NO_REPLY_AFTER_MS, type Asked } from "./askModel";
 import { useAge } from "./useAge";
 
@@ -17,6 +17,8 @@ const DEFAULT_TITLE = "调度层";
 /** Reads while waiting for the answer, then slower so a follow-up message still shows. */
 const WAITING_MS = 3_000;
 const SETTLED_MS = 15_000;
+/** Hide an unanswered question automatically once it is this old so stale cards don't linger. */
+const STALE_UNANSWERED_MS = 12 * 60 * 60 * 1000;
 /** Group chips shown before "+N"; the selected Group is always among them. */
 const GROUPS_SHOWN = 5;
 
@@ -87,7 +89,9 @@ export function OverviewAsk({
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, [asked, answered]);
-  const noReply = !!asked && !answered && now - new Date(asked.ts).getTime() > NO_REPLY_AFTER_MS;
+  const askedAgeMs = asked ? now - new Date(asked.ts).getTime() : 0;
+  const noReply = !!asked && !answered && askedAgeMs > NO_REPLY_AFTER_MS;
+  const staleUnanswered = !!asked && !answered && askedAgeMs > STALE_UNANSWERED_MS;
   useEffect(() => {
     if (!asked) return undefined;
     const controller = new AbortController();
@@ -181,17 +185,10 @@ export function OverviewAsk({
                 chooseGroup(group.group_id);
                 inputRef.current?.focus();
               }}
-              className="inline-flex max-w-[11rem] items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-[12.5px]"
+              className="inline-flex max-w-[11rem] items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px]"
               data-overview-ask-group={group.group_id}
               data-selected={group.group_id === groupId ? "" : undefined}
             >
-              <span
-                className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-white"
-                style={{ backgroundColor: groupColor(group.group_id) }}
-                aria-hidden="true"
-              >
-                {groupInitial(group.title || group.group_id)}
-              </span>
               <span className="truncate">{groupShortName(group.title || group.group_id)}</span>
             </button>
           ))}
@@ -260,7 +257,7 @@ export function OverviewAsk({
         ) : null}
       </div>
 
-      {asked ? (
+      {asked && !staleUnanswered ? (
         <section
           className="overflow-hidden"
           data-overview-answer={answered ? "answered" : "waiting"}
@@ -331,31 +328,10 @@ export function OverviewAsk({
               )}
             </div>
           ) : noReply ? (
-            <div className="px-5 py-4 text-[13px]" data-overview-answer-noreply>
+            <div className="px-5 py-3.5 text-[13px]" data-overview-answer-noreply>
               <p className="text-[var(--color-text-secondary)]">
                 {t("overview.ask.noReply", { group: groupTitle(asked.groupId) })}
               </p>
-              <div className="mt-2 flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={readOnly || sending}
-                  onClick={() => {
-                    chooseGroup(asked.groupId);
-                    void ask(asked.question, asked.groupId);
-                  }}
-                >
-                  {t("overview.ask.resend")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onOpenGroup(asked.groupId)}
-                >
-                  {t("overview.ask.check", { group: groupTitle(asked.groupId) })}
-                </Button>
-              </div>
             </div>
           ) : (
             <p
@@ -370,7 +346,21 @@ export function OverviewAsk({
               {t("overview.ask.waiting", { group: groupTitle(asked.groupId) })}
             </p>
           )}
-          <div className="flex gap-2 px-5 pb-3.5">
+          <div className="flex flex-wrap items-center gap-2 px-5 pb-3.5">
+            {noReply ? (
+              <button
+                type="button"
+                disabled={readOnly || sending}
+                onClick={() => {
+                  chooseGroup(asked.groupId);
+                  void ask(asked.question, asked.groupId);
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-medium"
+                data-overview-ask-resend
+              >
+                {t("overview.ask.resend")}
+              </button>
+            ) : null}
             {answered ? (
               <Button
                 type="button"

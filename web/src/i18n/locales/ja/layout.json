@@ -709,7 +709,14 @@
       "on": "オン",
       "off": "オフ",
       "onDesc": "Chet が推奨どおりに返信・選択し、あとから変更できます",
-      "offDesc": "すべての選択はあなた待ち。オンにすると Chet が推奨を選び、あとで知らせます"
+      "offDesc": "すべての選択はあなた待ち。オンにすると Chet が推奨を選び、あとで知らせます",
+      "runtime": "ランタイム",
+      "runtimeTotal": "計 {{count}}",
+      "idleSection": "待機中",
+      "claudeQuotaCompact": "Claude 枠 · 5h {{five}}% · 7d {{seven}}%",
+      "agyQuota": "Antigravity 枠",
+      "agyQuotaWaiting": "記録は有効です。agy agent の起動・再起動後に自動表示されます",
+      "agyQuotaNotConfigured": "agy statusLine の記録が未設定です"
     }
   },
   "sections": {

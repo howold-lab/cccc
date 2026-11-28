@@ -709,7 +709,14 @@
       "on": "On",
       "off": "Off",
       "onDesc": "Chet replies and answers choices for you as recommended; you can overrule any of them",
-      "offDesc": "Every choice waits for you. Turn on to let Chet pick the recommended option and tell you after"
+      "offDesc": "Every choice waits for you. Turn on to let Chet pick the recommended option and tell you after",
+      "runtime": "Runtime",
+      "runtimeTotal": "{{count}} active",
+      "idleSection": "Idle",
+      "claudeQuotaCompact": "Claude quota · 5h {{five}}% · 7d {{seven}}%",
+      "agyQuota": "Antigravity quota",
+      "agyQuotaWaiting": "Recorder enabled; quota appears once an agy agent starts or restarts",
+      "agyQuotaNotConfigured": "agy statusLine recorder is not configured"
     }
   },
   "sections": {
