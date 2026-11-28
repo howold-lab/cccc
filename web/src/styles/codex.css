@@ -1713,12 +1713,12 @@
   color: var(--lcd-ink);
 }
 
-/* Task detail slide-over drawer: readable context, steps, and decision composer. */
+/* Task detail centered modal: clean two-column context, collapsed history, chat bubbles. */
 :root[data-ui-style="lcd"] [data-task-drawer] {
-  border-left: 1px solid var(--lcd-rule);
+  border: 1px solid var(--lcd-rule-strong);
   background: var(--lcd-bg);
   color: var(--lcd-ink);
-  box-shadow: -16px 0 40px -20px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 28px 70px -20px rgba(0, 0, 0, 0.72);
 }
 :root[data-ui-style="lcd"] [data-task-drawer-header] {
   border-bottom: 1px solid var(--lcd-sep);
@@ -1727,6 +1727,30 @@
 :root[data-ui-style="lcd"] [data-task-drawer-footer] {
   border-top: 1px solid var(--lcd-sep);
   background: var(--lcd-raised);
+}
+:root[data-ui-style="lcd"] [data-task-modal-right] {
+  background: color-mix(in srgb, var(--lcd-raised) 38%, var(--lcd-bg));
+}
+@media (min-width: 768px) {
+  :root[data-ui-style="lcd"] [data-task-modal-right] {
+    border-left: 1px solid var(--lcd-sep);
+  }
+}
+:root[data-ui-style="lcd"] [data-task-spotlight] {
+  border: 1px solid color-mix(in srgb, var(--lcd-accent) 36%, var(--lcd-rule));
+  background: color-mix(in srgb, var(--lcd-accent) 10%, var(--lcd-raised));
+  color: var(--lcd-ink);
+}
+:root[data-ui-style="lcd"] [data-task-done-fold="bordered"] {
+  border-top: 1px solid var(--lcd-sep);
+}
+:root[data-ui-style="lcd"] [data-task-chat-bubble="agent"] {
+  border: 1px solid var(--lcd-rule);
+  background: var(--lcd-raised);
+}
+:root[data-ui-style="lcd"] [data-task-chat-bubble="user"] {
+  border: 1px solid color-mix(in srgb, var(--lcd-accent) 32%, var(--lcd-rule));
+  background: color-mix(in srgb, var(--lcd-accent) 10%, var(--lcd-raised));
 }
 :root[data-ui-style="lcd"] [data-task-drawer-card] {
   border: 1px solid var(--lcd-rule);
