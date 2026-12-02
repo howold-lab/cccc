@@ -2175,13 +2175,13 @@
   }
 }
 
-/* Sidebar: the open Group is the current position in the list — a leading ink line on
-   one lighter paper step, not a raised object. The base 1px transparent border keeps
-   row geometry identical to its siblings; status stays a shape, never only a colour. */
+/* Sidebar: the open Group takes the selection fill (codex.css softens it), with no
+   leading line; this fork keeps its own sidebar look. */
 :root[data-ui-style="lcd"] [data-lcd-scope] .glass-group-item-active {
-  background: var(--lcd-raised);
-  box-shadow: inset 3px 0 0 var(--lcd-ink);
-  color: var(--lcd-ink);
+  border-color: var(--lcd-sel-bg);
+  background: var(--lcd-sel-bg);
+  box-shadow: none;
+  color: var(--lcd-sel-fg);
 }
 
 :root[data-ui-style="lcd"] [data-lcd-scope] .glass-group-item-active :is(span, button, svg) {

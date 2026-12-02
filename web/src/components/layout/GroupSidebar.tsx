@@ -29,7 +29,6 @@ import type { GroupMenuActionItem } from "./useGroupMenu";
 import type { OverviewView } from "../../stores/useOverviewStore";
 import { useQuickJumpStore } from "../../stores/useQuickJumpStore";
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
-import { SidebarBrandName } from "./SidebarBrandName";
 import { GroupSidebarItem } from "./GroupSidebarItem";
 import { GroupSidebarSortableList } from "./GroupSidebarSortableList";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../../stores/useUIStore";
@@ -37,11 +36,7 @@ import { useBrandingStore } from "../../stores";
 import { resolveThemeAwareLogoUrl } from "../../utils/branding";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
-import {
-  getSidebarReorderActivation,
-  groupSidebarListClass,
-  groupSidebarScrollClass,
-} from "./groupSidebarModel";
+import { getSidebarReorderActivation, groupSidebarScrollClass } from "./groupSidebarModel";
 import { CodexVoiceSidebarDock } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
@@ -49,6 +44,7 @@ import { SidebarMobileOverlay } from "./SidebarMobileOverlay";
 import { ConnectSidebar } from "../../features/connect/ConnectSidebar";
 import type { ConnectWorkbench } from "../../features/connect/useConnectWorkbench";
 
+import { LocalSessionsButton } from "../../features/localSessions/LocalSessionsButton";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
 import {
   aggregatePendingIndicator,
@@ -58,6 +54,7 @@ import { PendingIndicatorText } from "../../features/pendingReplies/PendingIndic
 import { useModalA11y } from "../../hooks/useModalA11y";
 
 export interface GroupSidebarProps {
+  canAccessLocalSessions?: boolean;
   connect?: ConnectWorkbench;
   orderedGroups: GroupMeta[];
   archivedGroupIds: string[];
@@ -92,6 +89,7 @@ export interface GroupSidebarProps {
 
 export function GroupSidebar({
   connect,
+  canAccessLocalSessions,
   orderedGroups,
   archivedGroupIds,
   selectedGroupId,
@@ -373,6 +371,19 @@ export function GroupSidebar({
     );
   };
 
+  const localSessionsEntry = (collapsed: boolean) =>
+    !readOnly && canAccessLocalSessions ? (
+      <LocalSessionsButton
+        initialTargetGroupId={selectedGroupId || undefined}
+        collapsed={collapsed}
+        isDark={isDark}
+        onSelectGroup={(groupId) => {
+          onSelectGroup(groupId);
+          if (window.matchMedia("(max-width: 767px)").matches) onClose();
+        }}
+      />
+    ) : null;
+
   const renderGroupList = useCallback(
     (groups: GroupMeta[], section: "working" | "archived") => {
       const isArchivedSection = section === "archived";
@@ -419,7 +430,7 @@ export function GroupSidebar({
         );
       }
       return (
-        <div className={groupSidebarListClass(isCollapsed)}>
+        <div className={classNames(isCollapsed ? "flex flex-col items-center gap-2" : "space-y-1")}>
           {groups.map((g) => {
             const gid = String(g.group_id || "");
             return (
@@ -560,6 +571,7 @@ export function GroupSidebar({
         className={classNames(
           "h-full min-h-0 flex flex-col glass-sidebar",
           "fixed inset-y-0 left-0 z-50 md:relative md:inset-auto md:z-40",
+          isResizing ? "transition-none" : "transition-[width,transform] duration-300 ease-out",
           isCollapsed ? "w-[60px]" : "w-[min(85vw,320px)] md:w-[var(--sidebar-width)]",
           isOpen ? "translate-x-0" : "-translate-x-full",
           "md:translate-x-0",
@@ -574,10 +586,7 @@ export function GroupSidebar({
             )}
           >
             <div
-              className={classNames(
-                "flex min-w-0 flex-1 items-center",
-                isCollapsed ? "" : "gap-3 @max-[13rem]/brand:gap-2",
-              )}
+              className={classNames("flex min-w-0 flex-1 items-center", isCollapsed ? "" : "gap-3")}
             >
               <div
                 className={classNames(
@@ -592,16 +601,17 @@ export function GroupSidebar({
                   className={classNames("object-contain", isCollapsed ? "w-6 h-6" : "h-7 w-7")}
                 />
               </div>
+              {/* A larger text size leaves the fixed-width row too narrow for the name;
+                  the logo then stands alone rather than cutting the name short. */}
               {!isCollapsed && (
-                <SidebarBrandName
-                  productName={branding.product_name}
-                  instanceLabel={
-                    connect?.ownInstance
-                      ? instanceName(connect.ownInstance, connect.instances)
-                      : undefined
-                  }
-                  instanceOrigin={connect?.ownInstance?.public_origin}
-                />
+                <div className="min-w-0 flex-1 @max-[13rem]/brand:hidden">
+                  <div
+                    className="truncate text-[15px] font-semibold tracking-[-0.035em] text-[var(--color-text-primary)]"
+                    data-brand-name
+                  >
+                    {branding.product_name}
+                  </div>
+                </div>
               )}
             </div>
 
@@ -616,9 +626,7 @@ export function GroupSidebar({
                 aria-label={t("createNewGroup")}
               >
                 <PlusIcon size={14} aria-hidden="true" />
-                {/* Fold the text label on narrow headers so the full brand name fits at 200 px;
-                    title and aria-label keep the button named, matching the collapsed rail. */}
-                <span className="@max-[13rem]/brand:hidden">{t("newGroup")}</span>
+                {t("newGroup")}
               </Button>
             )}
 
@@ -686,6 +694,7 @@ export function GroupSidebar({
             )}
             {overviewEntry(true, "overview")}
             {overviewEntry(true, "tasks")}
+            {localSessionsEntry(true)}
           </div>
         )}
 
@@ -706,7 +715,17 @@ export function GroupSidebar({
         {!isCollapsed && split.pinned.map(pinnedEntry)}
 
         {/* Group list */}
-        {!isCollapsed && <GroupSidebarSectionHeader />}
+        {!isCollapsed && (
+          <GroupSidebarSectionHeader
+            instanceLabel={
+              connect?.ownInstance
+                ? instanceName(connect.ownInstance, connect.instances)
+                : undefined
+            }
+            instanceOrigin={connect?.ownInstance?.public_origin}
+            action={localSessionsEntry(false)}
+          />
+        )}
         <div className={groupSidebarScrollClass(isCollapsed)}>
           {isCollapsed
             ? renderGroupList(collapsedGroups, "working")

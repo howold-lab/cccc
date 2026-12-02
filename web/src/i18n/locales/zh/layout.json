@@ -419,7 +419,9 @@
     "removedInSettings_one": "{{count}} 个会话已移除接入。可在「设置 → 整个实例 → 会话接入」中恢复。",
     "removedInSettings_other": "{{count}} 个会话已移除接入。可在「设置 → 整个实例 → 会话接入」中恢复。",
     "unavailableSelected": "不可用的已选项",
-    "resumeGroupAccess": "恢复本组访问"
+    "resumeGroupAccess": "恢复本组访问",
+    "connect": "接入会话",
+    "connectShort": "接入会话"
   },
   "sessionNodes": {
     "upgradeRequired": "更新后台后即可配对电脑。",

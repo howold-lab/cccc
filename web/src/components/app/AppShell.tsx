@@ -310,6 +310,7 @@ export function AppShell({
       >
         {!connectEmbedded ? (
           <GroupSidebar
+            canAccessLocalSessions={canAccessAccount}
             connect={connect}
             orderedGroups={orderedGroups}
             archivedGroupIds={archivedGroupIds}

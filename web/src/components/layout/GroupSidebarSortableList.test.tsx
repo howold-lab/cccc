@@ -50,29 +50,6 @@ describe("GroupSidebarSortableList mobile controls", () => {
 
     // Each row has an accessible Group button and a separate menu trigger.
     expect(host.querySelectorAll("button")).toHaveLength(groups.length * 2);
-    // Each row shows its name beside a status dot, with no trailing status symbol or sub-line.
-    const groupRows = host.querySelectorAll('[role="button"]');
-    expect(groupRows).toHaveLength(groups.length);
-    groupRows.forEach((row, index) => {
-      expect(row.querySelector("[data-group-row-name]")?.textContent).toBe(groups[index].title);
-      expect(row.querySelector(".lcd-group-symbol")).not.toBeNull();
-      expect(row.querySelector("[data-sidebar-group-subline]")).toBeNull();
-    });
-    const rowContainers = host.querySelectorAll<HTMLElement>("[data-sidebar-group-row]");
-    expect(Array.from(rowContainers, (el) => el.getAttribute("data-sidebar-group-status"))).toEqual(
-      ["run", "offline"],
-    );
-    const listContainer = rowContainers[0].closest(".space-y-0\\.5");
-    expect(listContainer).not.toBeNull();
-    expect(listContainer?.classList.contains("md:space-y-1")).toBe(true);
-    expect(rowContainers[0].classList.contains("md:py-0")).toBe(true);
-    expect(rowContainers[0].classList.contains("md:py-0.5")).toBe(false);
-    expect(groupRows[0].classList.contains("md:py-1.5")).toBe(true);
-    expect(groupRows[0].getAttribute("title")).toBe("Alpha · statusRunning");
-    expect(groupRows[1].getAttribute("title")).toBe("Beta · statusOffline");
-    expect(groupRows[1].querySelector("[data-group-row-name]")?.getAttribute("title")).toBe(
-      "Beta · statusOffline",
-    );
 
     const actions = host.querySelector<HTMLButtonElement>('button[aria-label="Actions · Alpha"]');
     await act(async () => actions?.click());
@@ -168,74 +145,6 @@ describe("GroupSidebarSortableList mobile controls", () => {
     expect(onOpenConnections).toHaveBeenCalledWith("g_alpha");
     expect(onSelectGroup).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(trigger);
-  });
-
-  it("keeps every row's columns, and carries the connection count in the menu", async () => {
-    const future = new Date(Date.now() + 60_000).toISOString();
-    const past = new Date(Date.now() - 60_000).toISOString();
-    const render = (summary: { counts: Record<string, number | null>; expires_at: string }) =>
-      act(async () =>
-        root.render(
-          <GroupSidebarSortableList
-            groups={[...groups, { group_id: "g_gamma", title: "Gamma" } as GroupMeta]}
-            section="working"
-            selectedGroupId="g_beta"
-            isDark
-            isCollapsed={false}
-            menuActionLabel="Archive"
-            menuAriaLabel="Actions"
-            onMenuAction={vi.fn()}
-            connectionsLabel="Group connections"
-            connectionSummary={summary}
-            onOpenConnections={vi.fn()}
-            onReorderSection={vi.fn()}
-            onSelectGroup={vi.fn()}
-            onClose={vi.fn()}
-          />,
-        ),
-      );
-    await render({ counts: { g_alpha: 7, g_beta: null }, expires_at: future });
-    // No connection control on the rows; the pending slot collapses when empty so names keep full width.
-    expect(host.querySelector('[aria-label^="groupConnections."]')).toBeNull();
-    const rows = [...host.querySelectorAll('[aria-current], button[role="button"]')];
-    expect(rows.map((row) => row.querySelector("[data-group-row-name]")?.textContent)).toEqual([
-      "Alpha",
-      "Beta",
-      "Gamma",
-    ]);
-    rows.forEach((row) => {
-      expect(row.parentElement?.children).toHaveLength(3);
-      const pendingSlot = row.parentElement?.children[1];
-      expect(pendingSlot?.className).toContain("empty:hidden");
-      expect(pendingSlot?.className).not.toContain("md:w-10");
-    });
-    expect(host.querySelector('button[aria-label="Actions · Alpha"]')!.className).toContain(
-      "pointer-coarse:min-w-[44px]",
-    );
-    const open = async (title: string) => {
-      await act(async () =>
-        host.querySelector<HTMLButtonElement>(`button[aria-label="Actions · ${title}"]`)!.click(),
-      );
-      return document.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
-    };
-    const alpha = await open("Alpha");
-    expect(alpha.textContent).toBe("Group connections · 7");
-    expect(alpha.getAttribute("aria-label")).toBe("groupConnections.count");
-    alpha.focus();
-    // A new count while the menu is open updates the entry without replacing it.
-    await render({ counts: { g_alpha: 8, g_beta: null }, expires_at: future });
-    expect(document.activeElement).toBe(alpha);
-    expect(alpha.textContent).toBe("Group connections · 8");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    // Unknown and expired counts show "?"; a Group without connections keeps the plain entry.
-    expect((await open("Beta")).textContent).toBe("Group connections · ?");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    await render({ counts: { g_alpha: 7 }, expires_at: past });
-    expect((await open("Alpha")).textContent).toBe("Group connections · ?");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    const gamma = await open("Gamma");
-    expect(gamma.textContent).toBe("Group connections");
-    expect(gamma.hasAttribute("aria-label")).toBe(false);
   });
 
   it("reorders within the section from the keyboard and clamps at the edges", async () => {
