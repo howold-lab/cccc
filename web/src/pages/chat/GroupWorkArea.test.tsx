@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { GroupWorkArea, type RuntimeActorView } from "./GroupWorkArea";
 import { terminalPageLayout } from "./groupWorkLayout";
 import { useUIStore } from "../../stores/useUIStore";
+import {
+  setTerminalPaneLimit,
+  TERMINAL_PANE_LIMIT_STORAGE_KEY,
+} from "../../stores/terminalPaneLimit";
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -101,19 +105,25 @@ async function click(selector: string) {
 }
 
 beforeEach(() => {
+  setTerminalPaneLimit(4);
   localStorage.clear();
   useUIStore.setState({ chatSessions: {}, activeTab: "chat" });
   width = 1200;
   height = 860;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height);
+  // Menus measure themselves with their own observers; resize() drives the work area's.
   vi.stubGlobal(
     "ResizeObserver",
     class {
+      private readonly callback: () => void;
       constructor(cb: () => void) {
-        resize = cb;
+        this.callback = cb;
       }
-      observe() {}
+      observe(element: Element) {
+        if (element.hasAttribute("data-group-work-area")) resize = this.callback;
+      }
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -199,6 +209,92 @@ describe("Group work area", () => {
     [390, 844, 1],
   ])("keeps panes readable in a %i by %i work area", (availableWidth, availableHeight, count) => {
     expect(terminalPageLayout(8, 0, availableWidth, availableHeight).pageSize).toBe(count);
+  });
+
+  it.each([
+    [4, 1200, 860, 4],
+    [2, 1200, 860, 2],
+    [1, 1200, 860, 1],
+    [4, 1200, 540, 2],
+    [2, 1200, 540, 2],
+    [2, 900, 1000, 1],
+  ])("caps a page at %i panes in a %i by %i work area", (limit, w, h, count) => {
+    expect(terminalPageLayout(8, 0, w, h, limit).pageSize).toBe(count);
+  });
+
+  it("applies the chosen layout to every Group, keeps the page's first member and remembers it", async () => {
+    useUIStore.getState().setGroupWorkView("g1", "terminals");
+    useUIStore.getState().setGroupTerminalPage("g1", 1);
+    await render();
+    expect(host.querySelector('[data-terminal="actor-5"][data-visible="true"]')).not.toBeNull();
+    await click("[data-terminal-layout]");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-value="2"]')!.click();
+    });
+    const visible = () =>
+      [...host.querySelectorAll('[data-terminal][data-visible="true"]')].map((node) =>
+        node.getAttribute("data-terminal"),
+      );
+    const grid = host.querySelector<HTMLElement>('[data-group-terminal-view="visible"]')!;
+    expect(grid.style.gridTemplateRows).toBe("minmax(0,1fr)");
+    expect(visible()).toEqual(["actor-5", "actor-6"]);
+    expect(useUIStore.getState().chatSessions.g1.terminalPage).toBe(2);
+    expect(localStorage.getItem(TERMINAL_PANE_LIMIT_STORAGE_KEY)).toBe("2");
+    width = 900;
+    await act(async () => resize());
+    expect(visible()).toEqual(["actor-5"]);
+    width = 1200;
+    await act(async () => resize());
+    expect(visible()).toEqual(["actor-5", "actor-6"]);
+    expect(localStorage.getItem(TERMINAL_PANE_LIMIT_STORAGE_KEY)).toBe("2");
+    await render({ groupId: "g2" });
+    await click('[aria-label="workView.label"] button:last-child');
+    expect(
+      host.querySelectorAll('[data-runtime-group-id="g2"] [data-terminal][data-visible="true"]'),
+    ).toHaveLength(2);
+  });
+
+  it("keeps the terminal last in use when the layout menu takes focus", async () => {
+    useUIStore.getState().setGroupWorkView("g1", "terminals");
+    await render();
+    const terminal = host.querySelector<HTMLTextAreaElement>('[data-terminal="actor-3"]')!;
+    terminal.value = "retained input";
+    terminal.focus();
+    await click("[data-terminal-layout]");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-value="1"]')!.click();
+    });
+    expect(useUIStore.getState().chatSessions.g1.terminalPage).toBe(2);
+    expect(host.querySelector('[data-terminal="actor-3"][data-visible="true"]')).toBe(terminal);
+    expect(terminal.value).toBe("retained input");
+    // Another Group with the same Actor IDs does not inherit that focus.
+    await render({ groupId: "g2" });
+    await click('[aria-label="workView.label"] button:last-child');
+    await click("[data-terminal-layout]");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-value="4"]')!.click();
+    });
+    await click("[data-terminal-layout]");
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-value="2"]')!.click();
+    });
+    expect(useUIStore.getState().chatSessions.g2.terminalPage).toBe(0);
+  });
+
+  it("says when the work area shows fewer panes than chosen, but not for a short Group", async () => {
+    useUIStore.getState().setGroupWorkView("g1", "terminals");
+    height = 540;
+    await render();
+    const trigger = () => controlsHost.querySelector<HTMLButtonElement>("[data-terminal-layout]");
+    expect(trigger()!.title).toContain("workView.layoutReduced");
+    await click("[data-terminal-layout]");
+    expect(document.querySelector('[role="menu"]')!.textContent).toContain(
+      "workView.layoutReduced",
+    );
+    await render({ count: 2 });
+    expect(trigger()!.title).not.toContain("workView.layoutReduced");
+    await render({ count: 1 });
+    expect(trigger()).toBeNull();
   });
 
   it("uses two rows for three or four panes, with at most two columns", async () => {

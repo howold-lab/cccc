@@ -30,6 +30,7 @@ import {
   resolveTerminalConnectionUrl,
 } from "./agentTerminalConnectionBootstrap";
 import type { AgentTerminalConnectionArgs } from "./agentTerminalConnectionTypes";
+import { followServerTerminalSize } from "./terminalViewportSize";
 
 export type AgentTerminalConnectionStatus =
   | "disconnected"
@@ -66,6 +67,7 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
     inspectActorTail = true,
     takeoverOnAttach = true,
     resizeReadOnly = false,
+    followSizeRef,
   } = args;
 
   const [connectionStatus, setConnectionStatus] =
@@ -265,6 +267,8 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
 
         const ws = new WebSocket(withAuthToken(wsUrl));
         let serverOwnsTerminalResponses = false;
+        // Per attachment: the PTY owner says in its handshake whether it reports size changes.
+        let ptySizeUpdates = false;
         ws.binaryType = "arraybuffer";
         wsRef.current = ws;
 
@@ -359,8 +363,17 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
           onDecoded: handleDecoded,
           setWritable: (writable) => {
             const gainedControl = writable && !terminalWritableRef.current;
+            const lostControl = !writable && terminalWritableRef.current;
             updateTerminalWritable(writable);
             const term = terminalRef.current;
+            // The writer sizes the PTY from its own window; a former writer keeps
+            // that size until the new writer's size arrives. An owner that does
+            // not report size changes would leave it there, so it fits instead.
+            if (followSizeRef && !resizeReadOnly && ptySizeUpdates) {
+              if (gainedControl) followSizeRef.current = null;
+              else if (lostControl && term)
+                followSizeRef.current = { cols: term.cols, rows: term.rows };
+            }
             if (
               gainedControl &&
               visibleRef.current &&
@@ -386,6 +399,26 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
           scheduleReady: scheduleTerminalReady,
           fitAfterSnapshot: () => {
             if (visibleRef.current) fitBeforeAttach?.();
+          },
+          setPtySizeUpdates: (supported) => {
+            ptySizeUpdates = supported;
+            // A size followed on an earlier attachment would otherwise stay on
+            // screen: a raw replay brings no snapshot to refit after.
+            if (!supported && followSizeRef?.current) {
+              followSizeRef.current = null;
+              if (visibleRef.current) fitBeforeAttach?.();
+            }
+          },
+          onServerSize: (size, fromSnapshot) => {
+            if (!followSizeRef) return;
+            const resized = followServerTerminalSize({
+              terminal: terminalRef.current,
+              followSizeRef,
+              size,
+              follows: !terminalWritableRef.current && !resizeReadOnly,
+            });
+            // Rows on screen were drawn for the old size; a fresh snapshot redraws them.
+            if (resized && !fromSnapshot && generation === connectionGeneration) requestReconnect();
           },
         });
 
@@ -565,6 +598,8 @@ export function useAgentTerminalConnection(args: AgentTerminalConnectionArgs) {
     fitBeforeAttach,
     buildCustomWebSocketUrl,
     resizeReadOnly,
+    followSizeRef,
+    requestReconnect,
     inspectActorTail,
     takeoverOnAttach,
     terminalConnectionKey,

@@ -415,26 +415,35 @@ select {
    Touch Feedback (Active/Pressed States)
    ============================================ */
 
-/* Universal press feedback — subtle scale + opacity for all buttons */
-button:active:not(:disabled),
-[role="button"]:active:not(:disabled) {
-  opacity: 0.85;
-  transform: scale(0.97);
+/* Press: the key, its frame and its hit area stay where they are; only the marks inside it
+   sink toward the shadow side, one pixel by default (a key with a hard shadow sets
+   --press-travel to its shadow depth). Scaling the whole key moved its edges, so a press near
+   the edge of a wide key could release outside it and lose the click. Text has to sit in an
+   element to move (the shared Button wraps its text runs). data-press-static keeps a child
+   that carries layout or hit area in place, or keeps a whole control still when its own
+   feedback is different. A key that holds another control does not sink, so the inner
+   control keeps its own hit area while pressed. Download links are keys too. */
+:is(button:not(:disabled), [role="button"], a[download]):not(
+    [aria-disabled="true"],
+    [data-press-static]
+  ):active:not(:has(button, a[href], input, select, textarea, [role="button"]))
+  > :not([data-press-static]) {
+  translate: var(--press-travel, 1px) var(--press-travel, 1px);
 }
 
-/* Colored background buttons get a brightness shift instead of opacity */
-button[class*="bg-blue"]:active:not(:disabled),
-button[class*="bg-emerald"]:active:not(:disabled),
-button[class*="bg-green"]:active:not(:disabled),
-button[class*="bg-rose"]:active:not(:disabled),
-button[class*="bg-red"]:active:not(:disabled),
-button[class*="bg-amber"]:active:not(:disabled),
-button[class*="bg-violet"]:active:not(:disabled),
-button[class*="bg-indigo"]:active:not(:disabled),
-button[class*="bg-cyan"]:active:not(:disabled) {
-  opacity: 1;
+/* Colored background buttons also darken while pressed. */
+:is(
+  button[class*="bg-blue"],
+  button[class*="bg-emerald"],
+  button[class*="bg-green"],
+  button[class*="bg-rose"],
+  button[class*="bg-red"],
+  button[class*="bg-amber"],
+  button[class*="bg-violet"],
+  button[class*="bg-indigo"],
+  button[class*="bg-cyan"]
+):active:not(:disabled, [aria-disabled="true"]) {
   filter: brightness(0.88);
-  transform: scale(0.97);
 }
 
 /* Reduced motion preference */
@@ -815,8 +824,7 @@ select {
   transition:
     background 0.2s cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
   position: relative;
   overflow: hidden;
@@ -841,10 +849,6 @@ select {
   .dark :where(.glass-btn-accent:hover) {
     background: var(--glass-accent-bg-hover);
   }
-}
-
-:where(.glass-btn-accent:active) {
-  transform: scale(0.97);
 }
 
 :where(.glass-btn-accent:disabled) {
@@ -1021,54 +1025,6 @@ select {
   }
 }
 
-@keyframes shine-border-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes shine-border-drift {
-  0% {
-    transform: rotate(0deg) scale(0.992);
-    opacity: 0.62;
-  }
-  35% {
-    transform: rotate(110deg) scale(1.02);
-    opacity: 0.94;
-  }
-  62% {
-    transform: rotate(228deg) scale(0.998);
-    opacity: 0.78;
-  }
-  100% {
-    transform: rotate(360deg) scale(0.992);
-    opacity: 0.62;
-  }
-}
-
-@keyframes shine-border-top-glow {
-  0%,
-  100% {
-    opacity: 0.36;
-    transform: translateY(-2px) scale(0.96);
-  }
-  28% {
-    opacity: 0.96;
-    transform: translateY(0) scale(1.04);
-  }
-  58% {
-    opacity: 0.52;
-    transform: translateY(1px) scale(0.985);
-  }
-  100% {
-    opacity: 0.36;
-    transform: translateY(-2px) scale(0.96);
-  }
-}
-
 .glow-pulse {
   animation: none;
 }
@@ -1216,19 +1172,6 @@ select {
   animation: subtle-pulse 2s ease-in-out infinite;
 }
 
-@keyframes stream-text-blur-in-up {
-  from {
-    opacity: 0;
-    filter: blur(7px);
-    transform: translateY(0.35em);
-  }
-  to {
-    opacity: 1;
-    filter: blur(0);
-    transform: translateY(0);
-  }
-}
-
 @keyframes voice-transcript-level {
   from {
     opacity: 0.48;
@@ -1240,33 +1183,11 @@ select {
   }
 }
 
-.stream-text-animate {
-  display: inline;
-}
-
-.stream-text-animate-segment {
-  display: inline-block;
-  opacity: 0;
-  transform: translateY(0.35em);
-  filter: blur(7px);
-  animation: stream-text-blur-in-up var(--stream-text-duration, 260ms) cubic-bezier(0.16, 1, 0.3, 1)
-    forwards;
-  animation-delay: var(--stream-text-delay, 0ms);
-  will-change: opacity, filter, transform;
-}
-
 @media (prefers-reduced-motion: reduce) {
   [style*="voice-transcript-level"] {
     animation: none !important;
     opacity: 0.72;
     transform: scaleY(0.72);
-  }
-
-  .stream-text-animate-segment {
-    opacity: 1;
-    filter: none;
-    transform: none;
-    animation: none;
   }
 }
 

@@ -8,7 +8,7 @@ or a linked Runtime Profile. Groups keep their own documents, transcripts and re
 no secretary appears in the normal agent roster. Chet is a separate global
 assistant with its own Runtime, conversation and optional Realtime calls.
 
-In the expanded Secretary workspace, **View Secretary** opens the shared execution
+In the expanded Secretary workspace, **Execution details** opens the shared execution
 view. Codex, Claude Code, Grok Build, OpenCode and Kilo offer an interactive native
 terminal; ACP-only runtimes show actual output and tool activity. The header names
 the Group/task currently being processed. Results return to the original document,
@@ -43,7 +43,7 @@ do not block the Secretary, and viewing status does not retry failed work.
 Open **Settings → This instance → Voice → Voice Secretary** to select a Runtime
 directly or link a Runtime Profile, and manage recognition and document-processing defaults. Secretary supports the same
 structured runtimes as Chet: **Codex, Claude Code, Grok Build, OpenCode,
-Kilo**, and **Antigravity, GitHub Copilot, Devin and Cursor in ACP mode**. Native
+Kilo**, and **Antigravity, GitHub Copilot and Devin in ACP mode**. Native
 TUI Profiles are excluded. Tasks have distinct working copies and share one persistent execution session;
 native tools follow the Runtime permission model. CCCC binds its task MCP to the
 accepted target and checks document versions before committing working copies.
@@ -165,7 +165,7 @@ for missing Groups; actual state or cleanup errors still prevent Secretary start
 Tasks show saved inputs waiting for processing and uncommitted document sources.
 Status reminders highlight unresolved work. **Recent tasks** is ordered by creation
 time, newest first, matching each row's timestamp regardless of status. Blocking
-Runtime permission requests and Cursor questions/plans become **Needs information** tasks instead of
+Runtime permission requests become **Needs information** tasks instead of
 holding up other Groups. The Secretary does not approve them; it stops and cleans
 up that task process. Provide the missing information or adjust Runtime permissions,
 then use the ordinary task continuation. User cancellation retains
@@ -301,7 +301,7 @@ Document/Transcript view, with document updates and questions submitted from its
 input bar. Ask keeps questions, Markdown answers and sources together. Recording
 fixes its destination at start; viewing another document does not retarget it.
 
-**View Secretary** opens the shared runtime's terminal or structured output.
+**Execution details** opens the shared runtime's terminal or structured output.
 Recent tasks remain available for explicit recovery, clarification and reviewing
 retained candidates. Returning to the workspace or closing the panel does not
 stop recording or the resident Secretary.

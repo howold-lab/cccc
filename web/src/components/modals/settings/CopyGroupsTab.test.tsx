@@ -474,6 +474,10 @@ it("imports only a previewed package, and only after the user confirms", async (
     expect(rowLabels).toEqual(["copyGroups.workspaceRoot", "copyGroups.groupTitle"]);
     const importButton = button("copyGroups.importButton")!;
     expect(importButton.disabled).toBe(false);
+    const preview = host.querySelector("[data-copy-groups-preview]")!;
+    expect(
+      preview.compareDocumentPosition(importButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     const confirm = vi.fn().mockReturnValueOnce(false);
     vi.stubGlobal("confirm", confirm);
@@ -616,4 +620,27 @@ it("refreshes Groups after an accepted import completes with its settings page c
   expect(groupStore.refreshGroups).toHaveBeenCalledTimes(1);
   expect(groupStore.setSelectedGroupId).not.toHaveBeenCalled();
   expect(groupStore.loadGroup).not.toHaveBeenCalled();
+});
+
+it("lets the empty file-picker prompt wrap while truncating a chosen filename", async () => {
+  const { host, unmount } = await mountTab("g1");
+  try {
+    const emptyLabel = [...host.querySelectorAll("span")].find(
+      (node) => node.textContent === "common:noFileChosen",
+    )!;
+    expect(emptyLabel).toBeDefined();
+    expect(emptyLabel.className).toContain("whitespace-normal");
+    expect(emptyLabel.className).not.toContain("truncate");
+    expect(emptyLabel.getAttribute("title")).toBeNull();
+
+    await choosePackage(host, new File(["zip"], "very-long-exported-group-archive-name.zip"));
+    const chosenLabel = [...host.querySelectorAll("span")].find(
+      (node) => node.textContent === "very-long-exported-group-archive-name.zip",
+    )!;
+    expect(chosenLabel).toBeDefined();
+    expect(chosenLabel.className).toContain("truncate");
+    expect(chosenLabel.getAttribute("title")).toBe("very-long-exported-group-archive-name.zip");
+  } finally {
+    await unmount();
+  }
 });

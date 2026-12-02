@@ -112,8 +112,9 @@ pub(super) fn requester_for_event(
 struct DeliveryStatus {
     state: String,
     reason: String,
+    reason_code: Option<String>,
     evidence: Option<DeliveryEvidence>,
-    retryable: bool,
+    retryable: Option<bool>,
 }
 
 /// By source event and recipient: the latest durable delivery record.
@@ -143,6 +144,54 @@ pub(super) fn for_events(
     })
 }
 
+/// Select requests to close from one ledger read under the Group write permit.
+pub(super) fn open_local_requests_by_actor(
+    home: &HomeLayout,
+    group_id: &str,
+    actor_id: &str,
+) -> Result<Vec<String>, OpError> {
+    let store = store(home)?;
+    let group = store.load(group_id).map_err(OpError::not_found)?;
+    let path = store.ledger_path(group_id).map_err(OpError::io)?;
+    ledger::inspect_status(&path, |events, positions, actor_generations| {
+        let mut candidates = Vec::new();
+        let (_, replies, cancellations) = collect_message_outcomes_from(
+            events
+                .iter()
+                .enumerate()
+                .inspect(|(_, event)| {
+                    if event.kind == "chat.message"
+                        && event.group_id == group_id
+                        && event.by == actor_id
+                        && event.data.get("message_mode").and_then(Value::as_str)
+                            == Some("request_reply")
+                        && !super::message_metadata::is_inbound_copy(event)
+                        && !is_cross_group_source(event)
+                        && !event.data.contains_key("connect_message")
+                    {
+                        candidates.push(*event);
+                    }
+                })
+                .filter(|(_, event)| event.kind != "runtime.delivery"),
+        );
+        candidates
+            .into_iter()
+            .filter(|event| !cancellations.contains_key(&event.id))
+            .filter(|event| {
+                let actors = actor_recipients(&group, positions, actor_generations, event, None);
+                let answers = replies.get(&event.id);
+                obligation_recipients(event, actors)
+                    .into_iter()
+                    .any(|recipient| {
+                        !answers.is_some_and(|answers| answers.contains_key(&recipient))
+                    })
+            })
+            .map(|event| event.id.clone())
+            .collect()
+    })
+    .map_err(OpError::io)
+}
+
 pub fn read_status(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group_id = required_arg(request, "group_id")?;
     let event_id = required_arg(request, "event_id")?;
@@ -168,6 +217,7 @@ struct StatusSnapshot<'a> {
     cancellation_positions: CancellationPositions,
     connect_receipts: HashMap<String, Value>,
     retired_bridge: HashSet<String>,
+    foreman_tenures: std::cell::OnceCell<inbox::ForemanTenures>,
 }
 
 impl StatusSnapshot<'_> {
@@ -200,7 +250,7 @@ impl StatusSnapshot<'_> {
                 .unwrap_or(events.len());
             let tail_events = events.get(scan_start..).unwrap_or_default();
             let (delivery_statuses, reply_positions, cancellation_positions) =
-                collect_message_outcomes_from(tail_events, scan_start);
+                collect_message_outcomes_from(events.iter().enumerate().skip(scan_start));
             let connect_receipts = tail_events.iter().filter(|event| event.kind == "chat.cross_group_receipt" && event.by == "system" && event.data.get("transport").and_then(Value::as_str) == Some("connect")).filter_map(|event| {
                 let source = event.data.get("source_event_id")?.as_str()?;
                 Some((source.to_owned(), json!({"state":event.data.get("status"), "error":event.data.get("error"), "remote_event_id":event.data.get("remote_event_id")})))
@@ -217,6 +267,7 @@ impl StatusSnapshot<'_> {
                 cancellation_positions,
                 connect_receipts,
                 retired_bridge,
+                foreman_tenures: std::cell::OnceCell::new(),
             })
         })
         .map_err(OpError::io)
@@ -234,7 +285,26 @@ impl StatusSnapshot<'_> {
     }
 
     fn status(&self, event: &Event) -> Value {
-        let recipients = self.actor_recipients(event);
+        let delivery = self.delivery_statuses.get(&event.id);
+        let role_send_receipts = delivery.filter(|_| {
+            event.data.get("message_mode").and_then(Value::as_str) == Some("send")
+                && event
+                    .data
+                    .get("to")
+                    .and_then(Value::as_array)
+                    .is_some_and(|to| {
+                        to.iter().any(|recipient| {
+                            matches!(recipient.as_str(), Some("@foreman" | "@peers"))
+                        })
+                    })
+        });
+        let recipients = actor_recipients(
+            &self.group,
+            self.positions,
+            self.actor_generations,
+            event,
+            role_send_receipts,
+        );
         let mut status = Map::new();
         if self.retired_bridge.contains(&event.id)
             || cccc_core::group_bridge_retirement::is_retired_message(event)
@@ -285,12 +355,35 @@ impl StatusSnapshot<'_> {
             return Value::Object(status);
         }
 
-        let obligation_recipients = self.obligation_recipients(event, recipients);
+        let mut obligation_recipients = obligation_recipients(event, recipients);
         let reply_requested =
             event.data.get("message_mode").and_then(Value::as_str) == Some("request_reply");
         let replies = self.reply_positions.get(&event.id);
         let cancellation = self.cancellation_positions.get(&event.id).copied();
-        let delivery = self.delivery_statuses.get(&event.id);
+        obligation_recipients.retain(|actor_id| {
+            if delivery.is_some_and(|records| records.contains_key(actor_id))
+                || !inbox::is_peer_only_delivery(event, actor_id)
+            {
+                return true;
+            }
+            let Some(&position) = self.positions.get(&event.id) else {
+                return true;
+            };
+            self.foreman_tenures
+                .get_or_init(|| inbox::ForemanTenures::from_events(self.events))
+                .former_foreman_at(position)
+                != Some(actor_id.as_str())
+        });
+        if inbox::is_foreman_only_delivery(event)
+            && let Some(delivery) = delivery
+            && delivery
+                .values()
+                .any(|record| inbox::foreman_delivery_closed(&record.state, record.retryable))
+        {
+            // The current Foreman only has a delivery row if an attempt was
+            // made for that member. Mail's per-member read status is separate.
+            obligation_recipients.retain(|actor_id| delivery.contains_key(actor_id));
+        }
         if reply_requested && obligation_recipients.iter().any(|id| id == "user") {
             let user_reply = replies.and_then(|actors| actors.get("user")).copied();
             status.insert(
@@ -316,6 +409,9 @@ impl StatusSnapshot<'_> {
                 if let Some(record) = delivery {
                     if !record.reason.is_empty() {
                         status["delivery_reason"] = json!(record.reason);
+                    }
+                    if let Some(code) = &record.reason_code {
+                        status["delivery_reason_code"] = json!(code);
                     }
                     if let Some(evidence) = record.evidence {
                         status["delivery_evidence"] = json!(evidence);
@@ -347,7 +443,7 @@ impl StatusSnapshot<'_> {
             return None;
         }
         let not_submitted = match delivery {
-            Some(record) if record.state == "failed" && record.retryable => true,
+            Some(record) if record.state == "failed" && record.retryable == Some(true) => true,
             Some(_) => return None,
             None if mail => return None,
             None => false,
@@ -361,33 +457,6 @@ impl StatusSnapshot<'_> {
             }
             _ => not_submitted.then_some("not_submitted"),
         }
-    }
-
-    fn actor_recipients(&self, event: &Event) -> Vec<String> {
-        actors::visible(&self.group)
-            .filter(|actor| actor.id != event.by)
-            .filter(|actor| {
-                inbox::actor_generation_contains(
-                    self.actor_generations,
-                    self.positions,
-                    &actor.id,
-                    event,
-                )
-                .unwrap_or_else(|| actor.created_at.is_empty() || actor.created_at <= event.ts)
-            })
-            .filter(|actor| inbox::is_for_actor(&self.group, event, &actor.id))
-            .map(|actor| actor.id.clone())
-            .collect()
-    }
-
-    fn obligation_recipients(&self, event: &Event, mut recipients: Vec<String>) -> Vec<String> {
-        if user_requests::targets_user(event) {
-            recipients.push("user".into());
-        }
-        if addresses_chet(event) {
-            recipients.push(actors::CHET_SERVICE_PRINCIPAL.into());
-        }
-        recipients
     }
 
     /// What answering this request to the user in place depends on: whether
@@ -411,11 +480,24 @@ impl StatusSnapshot<'_> {
         if requester == Requester::Unsupported {
             status.insert("reply_route".into(), json!("composer"));
         }
-        if terminal_outcome(user_reply, cancellation).0
-            && let Some(reply) = user_reply.and_then(|position| self.events.get(position))
-        {
+        let (replied, cancelled) = terminal_outcome(user_reply, cancellation);
+        if replied && let Some(reply) = user_reply.and_then(|position| self.events.get(position)) {
             status.insert("reply_event_id".into(), json!(reply.id));
             status.insert("reply_by".into(), json!(reply.by));
+        }
+        if cancelled
+            && cancellation
+                .and_then(|position| self.events.get(position))
+                .is_some_and(|cancel| {
+                    cancel.by == "system"
+                        && cancel.data.get("reason").and_then(Value::as_str)
+                            == Some(super::messaging::REQUESTER_REMOVED_REASON)
+                })
+        {
+            status.insert(
+                "cancel_reason".into(),
+                json!(super::messaging::REQUESTER_REMOVED_REASON),
+            );
         }
         Value::Object(status)
     }
@@ -494,22 +576,53 @@ impl StatusSnapshot<'_> {
     }
 }
 
+fn actor_recipients(
+    group: &GroupDoc,
+    positions: &HashMap<String, usize>,
+    actor_generations: &HashMap<String, usize>,
+    event: &Event,
+    role_send_receipts: Option<&HashMap<String, DeliveryStatus>>,
+) -> Vec<String> {
+    actors::visible(group)
+        .filter(|actor| actor.id != event.by)
+        .filter(|actor| {
+            inbox::actor_generation_contains(actor_generations, positions, &actor.id, event)
+                .unwrap_or_else(|| actor.created_at.is_empty() || actor.created_at <= event.ts)
+        })
+        .filter(|actor| {
+            inbox::is_for_actor(group, event, &actor.id)
+                || role_send_receipts
+                    .and_then(|receipts| receipts.get(&actor.id))
+                    .is_some_and(|receipt| receipt.state == "accepted")
+        })
+        .map(|actor| actor.id.clone())
+        .collect()
+}
+
+fn obligation_recipients(event: &Event, mut recipients: Vec<String>) -> Vec<String> {
+    if user_requests::targets_user(event) {
+        recipients.push("user".into());
+    }
+    if addresses_chet(event) {
+        recipients.push(actors::CHET_SERVICE_PRINCIPAL.into());
+    }
+    recipients
+}
+
 #[cfg(test)]
 fn collect_message_outcomes(
     events: &[Event],
 ) -> (DeliveryStatuses, ReplyPositions, CancellationPositions) {
-    collect_message_outcomes_from(events, 0)
+    collect_message_outcomes_from(events.iter().enumerate())
 }
 
-fn collect_message_outcomes_from(
-    events: &[Event],
-    start_position: usize,
+fn collect_message_outcomes_from<'a>(
+    events: impl Iterator<Item = (usize, &'a Event)>,
 ) -> (DeliveryStatuses, ReplyPositions, CancellationPositions) {
     let mut deliveries = DeliveryStatuses::new();
     let mut replies = HashMap::<String, HashMap<String, usize>>::new();
     let mut cancellations = HashMap::<String, usize>::new();
-    for (offset, event) in events.iter().enumerate() {
-        let position = start_position + offset;
+    for (position, event) in events {
         if event.kind == "chat.message" {
             if let Some(source_event_id) = event
                 .data
@@ -563,6 +676,12 @@ fn collect_message_outcomes_from(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
+                reason_code: event
+                    .data
+                    .get("reason_code")
+                    .and_then(Value::as_str)
+                    .filter(|code| !code.is_empty())
+                    .map(str::to_owned),
                 evidence: if state == "accepted" {
                     event
                         .data
@@ -571,7 +690,7 @@ fn collect_message_outcomes_from(
                 } else {
                     None
                 },
-                retryable: event.data.get("retryable").and_then(Value::as_bool) == Some(true),
+                retryable: event.data.get("retryable").and_then(Value::as_bool),
             };
             deliveries
                 .entry(source_event_id.to_owned())
@@ -648,7 +767,8 @@ mod tests {
             .expect("data");
         let mut failed = Event::new("runtime.delivery", "g_one");
         failed.data = json!({
-            "source_event_id":"event-1","actor_id":"peer1","state":"failed","reason":"gone"
+            "source_event_id":"event-1","actor_id":"peer1","state":"failed","reason":"gone",
+            "reason_code":"agent_not_running"
         })
         .as_object()
         .cloned()
@@ -674,9 +794,14 @@ mod tests {
         let (statuses, _, _) = collect_message_outcomes(&[claimed.clone(), failed.clone()]);
         assert_eq!(statuses["event-1"]["peer1"].state, "failed");
         assert_eq!(statuses["event-1"]["peer1"].reason, "gone");
+        assert_eq!(
+            statuses["event-1"]["peer1"].reason_code.as_deref(),
+            Some("agent_not_running")
+        );
         let (statuses, _, _) = collect_message_outcomes(&[claimed, failed, written, accepted]);
         assert_eq!(statuses["event-1"]["peer1"].state, "accepted");
         assert_eq!(statuses["event-1"]["peer1"].reason, "");
+        assert_eq!(statuses["event-1"]["peer1"].reason_code, None);
         assert_eq!(statuses["event-1"]["peer1"].evidence, None);
     }
 

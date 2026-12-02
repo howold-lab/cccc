@@ -65,7 +65,7 @@ describe("settings kit", () => {
 });
 
 describe("settings pages on the kit", () => {
-  it("delivery: each labelled field edits its own value and the bar saves", async () => {
+  it("delivery: each labelled field edits its own value and the bar saves once changed", async () => {
     const onSave = vi.fn();
     function Page() {
       const [mail, setMail] = useState(1800);
@@ -75,6 +75,7 @@ describe("settings pages on the kit", () => {
         <DeliveryTab
           isDark={false}
           busy={false}
+          dirty={mail !== 1800 || idle !== 60 || reply !== 900}
           mailNoticeAfterSeconds={mail}
           setMailNoticeAfterSeconds={setMail}
           mailNoticeIdleAfterSeconds={idle}
@@ -94,13 +95,16 @@ describe("settings pages on the kit", () => {
     ]);
     const idleInput = host.querySelector<HTMLInputElement>(`#${CSS.escape(labels[1].htmlFor)}`)!;
     expect(idleInput.value).toBe("60");
+    const saveButton = host.querySelector<HTMLButtonElement>("[data-settings-save-bar] button")!;
+    expect(saveButton.disabled).toBe(true);
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(idleInput, "45");
       idleInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(idleInput.value).toBe("45");
-    await click(host.querySelector("[data-settings-save-bar] button")!);
+    expect(saveButton.disabled).toBe(false);
+    await click(saveButton);
     expect(onSave).toHaveBeenCalledOnce();
   });
 
@@ -110,6 +114,7 @@ describe("settings pages on the kit", () => {
       <MessagingTab
         isDark={false}
         busy={false}
+        dirty={false}
         defaultSendTo="foreman"
         setDefaultSendTo={setDefault}
         onSave={vi.fn()}
@@ -119,6 +124,10 @@ describe("settings pages on the kit", () => {
     expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", "false"]);
     await click(radios[1]);
     expect(setDefault).toHaveBeenCalledWith("broadcast");
+    // The saved choice is still showing, so there is nothing to save.
+    expect(host.querySelector<HTMLButtonElement>("[data-settings-save-bar] button")!.disabled).toBe(
+      true,
+    );
   });
 
   it("transcript: visibility and the tail viewer remain available", async () => {
@@ -130,6 +139,7 @@ describe("settings pages on the kit", () => {
       devActors: [] as Actor[],
       terminalVisibility: "foreman" as const,
       setTerminalVisibility: setVisibility,
+      transcriptDirty: false,
       onSaveTranscriptSettings: vi.fn(),
       tailActorId: "",
       setTailActorId: vi.fn(),
@@ -171,7 +181,7 @@ describe("settings pages on the kit", () => {
     expect(danger.disabled).toBe(true);
   });
 
-  it("navigation: the scope switch is a pressed-button group that names what it applies to", async () => {
+  it("navigation: the scope switch is a pressed-button group, explained beside it when locked", async () => {
     const onScope = vi.fn();
     const renderNav = (globalEnabled: boolean) =>
       render(
@@ -189,30 +199,41 @@ describe("settings pages on the kit", () => {
       );
     await renderNav(false);
     const scopeSwitch = host.querySelector("[data-settings-scope-switch]") as HTMLElement;
-    // A tablist would promise arrow-key navigation and tabpanels; this is a toggle group.
+    // The scope switch is a toggle group. The mobile page strip is a real tab list,
+    // but no scope key is a tab.
     expect(scopeSwitch.getAttribute("role")).toBe("group");
-    expect(host.querySelector("[role=tablist], [role=tab]")).toBeNull();
+    expect(scopeSwitch.querySelector("[role=tab]")).toBeNull();
+    expect(host.querySelector('[data-underline-tabs][role="tablist"]')).not.toBeNull();
     const buttons = () => [...scopeSwitch.querySelectorAll<HTMLButtonElement>("button")];
     expect(buttons().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     expect(buttons()[1].disabled).toBe(true);
-    expect(host.textContent).toContain("navigation.appliesToGroup");
+    // The sidebar carries no "applies to" caption under the switch.
+    expect(host.querySelector("[data-settings-applies-to]")).toBeNull();
+    expect(host.textContent).not.toContain("navigation.appliesTo");
     await click(buttons()[1]);
     expect(onScope).not.toHaveBeenCalled();
-    // Desktop and phone each put one help key beside the switch, never inside a scope
-    // key, so a tap on it cannot switch scope and a disabled key does not hide it.
+    // The phone row always keeps a help key; the desktop sidebar shows one only while
+    // the instance key is locked. Each sits beside its switch, never inside a scope key,
+    // so a tap on it cannot switch scope and a disabled key does not hide it.
     const switches = [...host.querySelectorAll<HTMLElement>("[data-settings-scope-switch]")];
     expect(switches).toHaveLength(2);
     for (const group of switches) {
       expect(group.querySelector("button button, [data-scope-help-trigger]")).toBeNull();
-      expect(group.parentElement?.querySelectorAll("[data-scope-help-trigger]")).toHaveLength(1);
     }
+    expect(host.querySelectorAll("[data-scope-help-trigger]")).toHaveLength(2);
+    const desktopHelp = host.querySelector<HTMLButtonElement>(
+      "[data-settings-nav] [data-scope-help-trigger]",
+    );
+    expect(desktopHelp).not.toBeNull();
     // The help explains both scopes, including why the instance is locked.
-    await click(host.querySelector<HTMLButtonElement>("[data-scope-help-trigger]")!);
+    await click(desktopHelp!);
     const help = document.querySelector<HTMLElement>("[data-scope-help-popup]")!;
     expect(help.textContent).toContain("navigation.groupScopeContent");
     expect(help.textContent).toContain("navigation.globalLockedContent");
 
     await renderNav(true);
+    expect(host.querySelectorAll("[data-scope-help-trigger]")).toHaveLength(1);
+    expect(host.querySelector("[data-settings-nav] [data-scope-help-trigger]")).toBeNull();
     await click(buttons()[1]);
     expect(onScope).toHaveBeenCalledWith("global");
   });

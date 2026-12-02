@@ -4,11 +4,13 @@ pub mod active;
 pub mod actors;
 #[cfg(test)]
 mod actors_tests;
+pub mod antigravity_hook;
 pub mod assistant_state;
 pub mod attended_update;
 pub mod automation;
 mod automation_render;
 mod automation_schedule;
+pub mod avatar;
 pub mod backlog;
 pub mod blobs;
 pub mod branding;

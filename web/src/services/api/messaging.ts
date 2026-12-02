@@ -49,7 +49,7 @@ export async function fetchOlderMessages(groupId: string, beforeEventId: string,
 export async function fetchMessageWindow(
   groupId: string,
   centerEventId: string,
-  opts?: { before?: number; after?: number },
+  opts?: { before?: number; after?: number; signal?: AbortSignal },
 ) {
   const params = new URLSearchParams({
     kind: "chat",
@@ -66,7 +66,10 @@ export async function fetchMessageWindow(
     has_more_before: boolean;
     has_more_after: boolean;
     count: number;
-  }>(`/api/v1/groups/${encodeURIComponent(groupId)}/ledger/window?${params.toString()}`);
+  }>(
+    `/api/v1/groups/${encodeURIComponent(groupId)}/ledger/window?${params.toString()}`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+  );
 }
 
 export async function searchChatMessages(
@@ -79,6 +82,9 @@ export async function searchChatMessages(
     includeStatuses?: boolean;
     by?: string;
     byAny?: string[];
+    taskId?: string;
+    /** Only messages that carry at least one attachment. */
+    hasAttachments?: boolean;
   },
   init?: RequestInit,
 ) {
@@ -90,6 +96,8 @@ export async function searchChatMessages(
   if (opts?.after) params.set("after", opts.after);
   if (opts?.by) params.set("by", opts.by);
   if (opts?.byAny?.length) params.set("by_any", JSON.stringify(opts.byAny));
+  if (opts?.taskId !== undefined) params.set("task_id", opts.taskId);
+  if (opts?.hasAttachments) params.set("has_attachments", "true");
   return apiJson<{ events: LedgerEvent[]; has_more: boolean; count: number }>(
     `/api/v1/groups/${encodeURIComponent(groupId)}/ledger/search?${params.toString()}`,
     init,

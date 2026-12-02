@@ -401,3 +401,171 @@ it("closes a terminal while the embedded frame is paused and reconnects only aft
     vi.useRealTimers();
   }
 });
+
+async function mountSizeProbe(fitBeforeAttach?: () => void) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.useFakeTimers();
+  const sockets: SizeSocket[] = [];
+  class SizeSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 0;
+    onopen?: () => void;
+    onclose?: (event: { code: number }) => void;
+    onmessage?: (event: { data: string | ArrayBuffer }) => void;
+    sent: Uint8Array[] = [];
+    constructor(public url: string) {
+      sockets.push(this);
+    }
+    send(frame: Uint8Array) {
+      this.sent.push(frame);
+    }
+    close() {
+      this.readyState = 3;
+    }
+    attach(writable: boolean, sizeUpdates = true) {
+      this.readyState = 1;
+      this.onopen?.();
+      this.onmessage?.({
+        data: JSON.stringify({
+          type: "terminal.attach",
+          ok: true,
+          result: {
+            replay_cursor: 0,
+            replay_end_cursor: 0,
+            terminal_writable: writable,
+            ...(sizeUpdates ? { terminal_size_updates: true } : {}),
+          },
+        }),
+      });
+    }
+    writable(value: boolean) {
+      this.onmessage?.({
+        data: new Uint8Array([
+          54,
+          ...new TextEncoder().encode(JSON.stringify({ terminal_writable: value })),
+        ]).buffer,
+      });
+    }
+    ptySize(cols: number, rows: number) {
+      const body = new TextEncoder().encode(JSON.stringify({ cols, rows }));
+      const frame = new Uint8Array(body.length + 1);
+      frame[0] = 50;
+      frame.set(body, 1);
+      this.onmessage?.({ data: frame.buffer });
+    }
+  }
+  vi.stubGlobal("WebSocket", SizeSocket);
+  const terminal = {
+    cols: 68,
+    rows: 22,
+    reset: vi.fn(),
+    write: (_data: unknown, done?: () => void) => done?.(),
+    resize: vi.fn((cols: number, rows: number) => {
+      terminal.cols = cols;
+      terminal.rows = rows;
+    }),
+    onData: () => ({ dispose: vi.fn() }),
+    onResize: () => ({ dispose: vi.fn() }),
+  };
+  const terminalRef = { current: terminal as unknown as Terminal };
+  const followSizeRef = { current: null as { cols: number; rows: number } | null };
+  function Probe() {
+    const [reconnectTrigger, setReconnectTrigger] = useState(0);
+    useAgentTerminalConnection({
+      activated: true,
+      isVisible: true,
+      isRunning: true,
+      isHeadless: false,
+      groupId: "g1",
+      actorId: "a",
+      actorRuntime: "codex",
+      canControl: true,
+      termEpoch: 0,
+      reconnectTrigger,
+      setReconnectTrigger,
+      terminalRef,
+      followSizeRef,
+      fitBeforeAttach,
+      inspectActorTail: false,
+      takeoverOnAttach: false,
+      setTerminalSignal: vi.fn(),
+      clearTerminalSignal: vi.fn(),
+    });
+    return null;
+  }
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<Probe />));
+  const unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  };
+  const resizeFrames = (socket: SizeSocket) => socket.sent.filter((frame) => frame[0] === 50);
+  return { sockets, terminal, followSizeRef, resizeFrames, unmount };
+}
+
+it("shows a non-writing window at the PTY's size and redraws it from a fresh snapshot", async () => {
+  const { sockets, terminal, followSizeRef, resizeFrames, unmount } = await mountSizeProbe();
+  try {
+    // Another window writes; this one only watches.
+    await act(async () => sockets[0].attach(false));
+    await act(async () => sockets[0].ptySize(145, 42));
+    expect([terminal.cols, terminal.rows]).toEqual([145, 42]);
+    expect(followSizeRef.current).toEqual({ cols: 145, rows: 42 });
+    // Rows already on screen were drawn for the old size: attach again from a snapshot.
+    expect(sockets).toHaveLength(2);
+    expect(new URL(sockets[1].url).searchParams.get("since")).toBeNull();
+    expect(new URL(sockets[1].url).searchParams.get("bootstrap")).toBe("snapshot_v1");
+    // It never sizes the PTY itself.
+    expect(resizeFrames(sockets[0])).toHaveLength(0);
+
+    // The size it already shows changes nothing.
+    await act(async () => sockets[1].attach(false));
+    await act(async () => sockets[1].ptySize(145, 42));
+    expect(sockets).toHaveLength(2);
+    expect(terminal.resize).toHaveBeenCalledTimes(1);
+
+    // Once it writes, it fits its own window again and ignores reported sizes.
+    await act(async () => sockets[1].writable(true));
+    expect(followSizeRef.current).toBeNull();
+    await act(async () => sockets[1].ptySize(90, 30));
+    expect([terminal.cols, terminal.rows]).toEqual([145, 42]);
+    expect(sockets).toHaveLength(2);
+
+    // A former writer keeps its size until the new writer's size arrives.
+    await act(async () => sockets[1].writable(false));
+    expect(followSizeRef.current).toEqual({ cols: 145, rows: 42 });
+  } finally {
+    unmount();
+  }
+});
+
+it("keeps fitting its own window when the PTY owner does not report size changes", async () => {
+  const fit = vi.fn();
+  const { sockets, terminal, followSizeRef, unmount } = await mountSizeProbe(fit);
+  // Left over from an attachment whose owner did report sizes.
+  followSizeRef.current = { cols: 145, rows: 42 };
+  try {
+    fit.mockClear();
+    // A retained owner from an older version: the handshake lacks the capability.
+    // This raw replay has no snapshot to refit after, so the handshake fits at once.
+    await act(async () => sockets[0].attach(false, false));
+    expect(followSizeRef.current).toBeNull();
+    expect(fit).toHaveBeenCalledOnce();
+    await act(async () => sockets[0].ptySize(145, 42));
+    expect(terminal.resize).not.toHaveBeenCalled();
+    expect(followSizeRef.current).toBeNull();
+    expect(sockets).toHaveLength(1);
+
+    // Losing control does not freeze the window at its current size either.
+    await act(async () => sockets[0].writable(true));
+    await act(async () => sockets[0].writable(false));
+    expect(followSizeRef.current).toBeNull();
+  } finally {
+    unmount();
+  }
+});

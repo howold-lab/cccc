@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { StopIcon } from "../../components/Icons";
+import { SettingsNotice } from "../../components/modals/settings/SettingsKit";
 import { Button } from "../../components/ui/button";
+import type { ChetStartProblem } from "../../services/api/chet";
 import type { ProcessRecoveryOwner } from "../../services/api/processRecovery";
 import type { CodexVoiceSessionController } from "../codexVoice/useCodexVoiceSessionController";
 import { ChetComposer } from "./ChetComposer";
@@ -69,10 +71,25 @@ export function ChetConversationPane({
   const hasUnknownSend = chet.items.some(
     (item) => item.kind === "request" && item.state === "send_unknown",
   );
+  const startNotice = (problem: ChetStartProblem | null | undefined): string => {
+    if (!problem) return "";
+    switch (problem.code) {
+      case "claude_workspace_untrusted":
+        return t("chet.startUntrusted", { workspace: problem.workspace });
+      case "hermes_setup_required":
+        return t("chet.startHermesSetup");
+      case "qoder_login_required":
+      case "vibe_credentials_required":
+      case "runtime_retired":
+        return t(`common:daemonErrors.${problem.code}`);
+      case "start_timeout":
+        return t("chet.startTimeout");
+      case "start_failed":
+        return t("chet.startFailed");
+    }
+  };
   const notices = [
-    chet.status?.start_problem
-      ? t("chet.startUntrusted", { workspace: chet.status.start_problem.workspace })
-      : "",
+    startNotice(chet.status?.start_problem),
     chet.status?.history_write_failed ? t("chet.writeFailed") : "",
     chet.historyError ? t("chet.historyUnavailable", { error: chet.historyError }) : "",
   ].filter(Boolean);
@@ -102,12 +119,15 @@ export function ChetConversationPane({
       {notices.length ? (
         <div
           role="status"
-          data-status-tone="warning"
-          className="flex flex-none flex-col gap-1 border-b border-amber-400/25 bg-amber-400/8 px-4 py-2 text-xs text-amber-700 sm:px-6 dark:text-amber-300"
+          className="flex-none border-b border-[var(--glass-border-subtle)] px-4 py-2 sm:px-6"
         >
-          {notices.map((notice) => (
-            <p key={notice}>{notice}</p>
-          ))}
+          <SettingsNotice tone="warning">
+            <div className="space-y-1 break-words">
+              {notices.map((notice) => (
+                <p key={notice}>{notice}</p>
+              ))}
+            </div>
+          </SettingsNotice>
         </div>
       ) : null}
       <ChetTimeline

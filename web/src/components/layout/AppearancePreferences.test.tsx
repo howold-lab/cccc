@@ -198,8 +198,7 @@ describe("appearance choices inside their real hosts", () => {
   }
 
   for (const host of ["desktop", "sheet"] as const) {
-    it(`${host}: offers the body-font, width and motion choices, with no style switch`, async () => {
-      await act(async () => setUiStylePrefs({ lcdBody: "proportional" }));
+    it(`${host}: offers the pixel appearance choices and no choice of interface style`, async () => {
       await renderHost(host, "light");
       const choice = (name: string) =>
         document.querySelector<HTMLElement>(
@@ -208,8 +207,10 @@ describe("appearance choices inside their real hosts", () => {
       const radios = (name: string) => [
         ...(choice(name)?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []),
       ];
-      expect(choice("uiStyle")).toBeNull();
+      // The pixel style is the only one, so there is nothing to choose between.
+      expect(choice("style")).toBeNull();
       try {
+        expect(choice("pendingPrompts")).not.toBeNull();
         expect(radios("lcdBody").map((radio) => radio.textContent)).toEqual([
           "lcdBodyProportional",
           "lcdBodyMono",
@@ -245,7 +246,12 @@ describe("appearance choices inside their real hosts", () => {
         expect(outerOpen(host)).toBe(true);
       } finally {
         await act(async () =>
-          setUiStylePrefs({ lcdBody: "proportional", lcdWidth: "column", lcdMotion: "on" }),
+          setUiStylePrefs({
+            style: "lcd",
+            lcdBody: "proportional",
+            lcdWidth: "column",
+            lcdMotion: "on",
+          }),
         );
       }
     });
@@ -262,7 +268,10 @@ describe("appearance choices inside their real hosts", () => {
         }) as unknown as MediaQueryList,
     );
     try {
-      await act(async () => applyUiStylePrefs(getUiStylePrefs()));
+      await act(async () => {
+        setUiStylePrefs({ style: "lcd" });
+        applyUiStylePrefs(getUiStylePrefs());
+      });
       await renderHost("sheet", "light");
       const hint = document.querySelector("[data-lcd-motion-system]");
       expect(hint?.textContent).toBe("lcdMotionSystemStill");
@@ -270,6 +279,7 @@ describe("appearance choices inside their real hosts", () => {
       expect(document.documentElement.dataset.lcdMotion).toBe("off");
     } finally {
       vi.restoreAllMocks();
+      await act(async () => setUiStylePrefs({ style: "lcd" }));
       await act(async () => applyUiStylePrefs(getUiStylePrefs()));
     }
   });

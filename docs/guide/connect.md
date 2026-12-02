@@ -17,7 +17,10 @@ Linking from trusted localhost administration prepares the first administrator
 Access Token and signs that browser in automatically. Existing Tokens remain
 unchanged; remote first setup still requires the local bootstrap code. In
 **Settings → This instance → Account**, edit **Instance name** to identify the workstation. This
-is the same instance name shown on the account website. New device grants use
+is the same instance name shown on the account website, which lists each linked
+instance as a device. Those devices are CCCC instances, not the computers paired
+under [Connect sessions from another computer](local-sessions.md#connect-sessions-from-another-computer-lan-or-public-relay).
+New device grants use
 the machine hostname as an initial name when available; reconnecting does not
 overwrite an existing name. The editor identifies the instance and its address.
 The sidebar marks the current instance and nests each Group under its instance.
@@ -137,7 +140,7 @@ replies and files. It does not expose terminals, Presentation, full history,
 Context or arbitrary remote tools. Other Groups do not inherit the connection.
 
 1. Both members link their instances to their own accounts and enable a reachable
-   HTTPS route in **Settings → This instance → Account → Remote Access**.
+   HTTPS route in **Settings → This instance → Web Access → Remote Access**.
 2. The recipient opens **Group connections** on the account website and copies
    their **Member ID**.
 3. The sender opens the intended Group in native CCCC Web as an administrator,
@@ -191,11 +194,14 @@ automatic Web updates are outside this iteration.
 
 ## See Group connections
 
-A connection icon and count beside a Group identify its explicit account-managed
-and Direct Group connections. Open it to see the peer Groups and manage that
-Group's relations. When both methods connect the same pair, it is counted once.
-An unconfirmed count shows `?`, not zero. Same-account discovery is not counted
-as Group connections. The account website separates pending invitations, active
+A Group's **⋮** menu shows **Group connections** with the number of its explicit
+account-managed and Direct Group connections, for example
+`Group connections · 2`; a Group without connections shows the entry without a
+number. Open it to see the peer Groups and manage that Group's relations. The
+CCCC Connect workbench of a remote instance still shows the count beside each
+Group. When both methods connect the same pair, it is counted once. An
+unconfirmed count shows `?`, not zero. Same-account discovery is not counted as
+Group connections. The account website separates pending invitations, active
 connections and collapsed history, and offers a return link to your own Group.
 Cross-member communication does not grant terminals or a remote Workbench view.
 
@@ -227,20 +233,21 @@ provide a relay, discover devices or change firewall/router settings.
    needed after the port becomes ready. Failure shows a corrective next step;
    nothing creates invitations later from background polling. Receiving is shared
    across this instance's Groups, while each Group pair needs its own approval.
-   New invitations are permanent and reusable until deleted. The Web and `cccc direct invite GROUP_ID` request a v3 key and require compatible builds. Previously issued finite or single-use invitations retain their original terms.
-   The invitation appears under **Invitation keys**, with a short management ID and a **Uses** count and the connection address stored in that invitation. Changing the receiving settings leaves existing keys pointing to their original address. To share a different endpoint, create a new key after updating the settings. If a saved private IPv4 address no longer appears on the receiver’s interfaces, **Change** lets you pick another. A reachable forwarded or VPN address can still be used. Copy the invitation and send it through
-   a trusted channel. Each joining Group still requires separate approval.
-   You can copy it again after reopening the panel. The request count counts each
-   joining Group once, including requests still awaiting your approval.
-   Deleting a key requires confirmation, cancels pending requests and disconnects all Group pairs created with that key. Its old grants cannot reconnect. A fresh key can request new approval for the same pair after the client learns the revocation. Expiry alone does not disconnect already approved pairs.
-   Invitation cards show their type and deadline, with **Copy invitation** as the
-   primary action. The long code stays collapsed under **Show invitation code**.
-   Both instances must support reusable invitations; permanent creation and key-wide revocation have separate backend capabilities. If the running backend has
-   not loaded this capability, the Web explains that it must be updated and
-   restarted, and disables creation rather than silently issuing a single-use
-   invitation. Reloading the browser or updating source files alone does not
-   replace a running backend. Existing invitations marked **Single-use · Legacy**
-   still connect only one Group and cannot be retrieved after closing the panel.
+   A new invitation is valid for 30 minutes by default and admits one Group.
+   The same default applies to `cccc direct invite GROUP_ID`. Choose a permanent
+   invitation explicitly in the Web or use `cccc direct invite GROUP_ID --permanent`
+   when you need one reusable key for several Groups. Copy the invitation and
+   share it through a trusted channel. Each joining Group still requires approval.
+   Copy a single-use invitation before closing the panel. Previously issued
+   invitations retain their original terms. Expiry preserves approved pairs.
+   Reusable invitations appear under **Invitation keys** with a short management
+   ID, **Uses** count, and the address saved when the key was issued. They can be
+   copied again after reopening the panel. Changing the receiving address takes
+   effect for new invitations. Deleting a reusable key cancels its pending
+   requests and disconnects all Group pairs created with it. Both instances
+   must support reusable keys, and permanent creation requires a running daemon
+   with permanent-key capability. If needed, update and restart the daemon
+   before choosing a permanent invitation.
 4. On the joining instance, open the intended Group's **Direct connection** panel,
    choose **I have an invitation**, paste it and check the displayed instance,
    Group and expiry, then click **Request connection**. The preview separates your

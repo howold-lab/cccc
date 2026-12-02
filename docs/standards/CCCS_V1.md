@@ -334,13 +334,21 @@ message.
 ```ts
 data: {
   source_event_id: string
+  reason?: "requester_removed"
+  actor_id?: string // the removed requester, present with requester_removed
 }
 ```
 
 **Rules**
 - The target MUST be a `chat.message` with
   `message_mode="request_reply"` in the same group.
-- Only the original sender or the human user may cancel the request.
+- The original sender or the human user may cancel the request. On committed
+  Actor removal, the daemon also cancels requests sent by that Actor ID in this
+  Group with at least one open obligation. It records `by: "system"`,
+  `reason: "requester_removed"` and the removed `actor_id`. This includes still-open
+  requests from earlier registrations of that ID in the Group's ledger. Local
+  removal cannot cancel inbound copies or requests addressed to another Group
+  or instance.
 - A reply from a recipient closes only that recipient's obligation. A
   cancellation closes every still-open recipient obligation. A recorded Chet
   answer on behalf of the user closes the user's obligation (§6.4).
@@ -465,6 +473,7 @@ data: {
   transport: string
   delivery_evidence?: "terminal_written" | "channel_accepted"
   reason?: string | null
+  reason_code?: string
   retryable?: boolean
 }
 ```
@@ -480,6 +489,10 @@ data: {
   does not authorize automatic retry.
 - A concurrent claimant that observes `claimed` MUST treat the delivery as in
   progress; it MUST NOT reinterpret or retry the active attempt.
+- A retired runtime cannot take a new delivery. The daemon MUST leave the
+  source's recipient and delivery history intact. It MUST skip automatic
+  delivery and refuse explicit delivery before claiming the work, allowing it
+  to be delivered after the member switches to an available runtime.
 - During daemon startup, a latest `claimed` state left by the previous daemon
   process MUST be settled to `ambiguous` before runtime recovery begins.
 - `accepted` means the runtime adapter accepted the payload (queue, PTY,
@@ -514,23 +527,40 @@ data: {
   native history.
 - `ambiguous` means external side effects may have occurred but cannot be
   proven. Automatic retry MUST NOT follow `accepted` or `ambiguous`.
+- A `failed` or `ambiguous` receipt MAY include a stable daemon-defined
+  snake_case `reason_code` for the cause established by that attempt.
+  `reason` remains diagnostic text. Clients may localize recognized codes
+  with guidance appropriate to the delivery state. A missing or unknown code
+  calls for generic status text. Clients MUST NOT derive a code from
+  free-form diagnostic text.
 - `withdrawn` means the source became obsolete before handoff, and the owner
   established that no external submission occurred. It is terminal and MUST NOT
   be automatically retried. A claim without its active projection is not proof
   of non-submission; uncertain external I/O remains `ambiguous`.
+- For a Send addressed only to `@foreman` (counting repeated selectors once),
+  or an ordinary notification with that audience and no direct target, the
+  current Foreman's first automatic delivery MUST be skipped if another Actor's
+  latest receipt for that source is `accepted`, `ambiguous`, `withdrawn`, or
+  `failed` with `retryable=false`. Automatic candidate selection and claim
+  MUST both observe this rule. An existing receipt for the current Foreman
+  follows the usual per-recipient rules. Authorized explicit delivery,
+  historical visibility and Mail are unaffected.
 - A normal `mail` append creates no `runtime.delivery`. An explicit manual
   delivery of that existing message may create one without appending a second
   `chat.message`.
 - A Group message addressed to Chet MAY carry one `runtime.delivery` with
   `actor_id="svc:chet"` and `transport="chet_group"`. It records only that the
   host never handed the request to Chet: `state="failed"`,
-  `reason="chet_wait_expired"`, `retryable=false`, with no preceding `claimed`,
+  `reason="chet_wait_expired"`, `reason_code="chet_wait_expired"`,
+  `retryable=false`, with no preceding `claimed`,
   because no external submission was attempted. The daemon appends it at most
   once per source event, derives `delivery_id` from the source event, the
   service principal and the Group generation, and appends it only after Chet's
   private history durably records that the input will never be submitted.
   Clients show it on the source message as "not sent to Chet and not run; send
-  it again if still needed". It reveals nothing about Chet's other work.
+  it again if still needed". Clients may recognize the older Chet receipt
+  whose `reason` is that exact code. It reveals nothing about Chet's other
+  work.
 
 ### 6.6 `chat.reaction` (Optional)
 
@@ -565,7 +595,7 @@ data: {
 - Clients MUST ignore unknown `data.kind` values within `system.notify` (open enum).
 - Implementations MAY enforce an allowlist of `data.kind` values, but should not assume clients understand new kinds.
 - External IM bridges MUST fail closed: a `system.notify` is eligible for IM delivery only when `im_visibility="public"`. Missing, invalid, or `internal` values stay inside CCCC. Actor-targeted notifications remain internal even if a malformed producer also marks them public.
-- Routing: CCCC's own `mail_notice` and `reply_notice` prompts go only to their `target_actor_id` and are not Inbox items. For every other notification, the sender (`by`) never receives its own notification. A non-empty `target_actor_id` addresses exactly that Actor, so a notification that targets its sender reaches no one rather than everyone. Implementations also read a non-empty `data.actor_id` as the target when `target_actor_id` is absent. Without a target, `to` lists Actor IDs or the selectors `@all`, `@peers` and `@foreman`; names and titles are not resolved as they are for `chat.message`. Internal Actors receive a notification only when `to` names them; other Actors receive it when `to` is empty (a broadcast) or selects them.
+- Routing: CCCC's `mail_notice`, `reply_notice` and `reply_sender_notice` prompts authored by `system` go only to their `target_actor_id` and are not Inbox items. For every other notification, the sender (`by`) never receives its own notification. A non-empty `target_actor_id` addresses exactly that Actor, so a notification that targets its sender reaches no one rather than everyone. Implementations also read a non-empty `data.actor_id` as the target when `target_actor_id` is absent. Without a target, `to` lists Actor IDs or the selectors `@all`, `@peers` and `@foreman`; names and titles are not resolved as they are for `chat.message`. Internal Actors receive a notification only when `to` names them; other Actors receive it when `to` is empty (a broadcast) or selects them.
 - `by` is the producer. A port that acts for a caller MUST NOT copy the caller's identity into `data` (for example, an MCP tool's `actor_id`); producers address recipients only with `target_actor_id` or `to`.
 
 `system.notify` has no generic acknowledgement protocol. Domain workflows use
@@ -792,11 +822,22 @@ To reduce implementation burden, CCCS v1 MAY be implemented in profiles:
 ### 13.2 Management Profile (optional)
 - `group.*`, `actor.*`
 
-CCCC emits `group.foreman_change` after removal of the current foreman, with
-`data.from` naming the removed Actor and `data.to` naming its successor or
-`null` when none remain. `by` retains the removal's principal. This is a
-management notification of the committed membership change, not an independent
-role assignment; consumers derive current roles from the Group's Actor list.
+CCCC emits `group.foreman_change` after removal of the current Foreman or when
+the user sets a different Foreman in a stopped Group. `data.from` names the
+previous Foreman and `data.to` names the successor or is `null` if a removal
+leaves no successor. `by` identifies the principal who made the change.
+Consumers derive current roles from the Group's Actor list.
+
+For automatic Send delivery and ordinary undirected notifications, an Actor
+who now matches only `@peers` MUST be skipped if the source was appended during
+that Actor's recorded Foreman tenure and it has no own delivery receipt. A
+source also addressed to `@foreman`, `@all` or the Actor's ID retains its
+ordinary delivery. Send recipient status follows the same rule. A Send
+addressed by role still shows an `accepted` receipt for a visible member of
+the same generation whose current role no longer matches the address. Mail,
+history and explicit delivery continue to resolve the current role.
+A legacy visibility edit with no recorded succession ends the last confirmed
+tenure. An uncertain interval does not suppress delivery.
 
 ### 13.3 Context Profile (optional)
 - `context.sync` (implementation-defined ops)

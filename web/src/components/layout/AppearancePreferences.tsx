@@ -161,7 +161,7 @@ export function AppearancePreferences({
           className={systemReducedMotion ? "pb-1" : ""}
         />
         {/* The system's reduced-motion setting stills it whatever is chosen; say so
-              where the choice is made, without changing the stored choice. */}
+            where the choice is made, without changing the stored choice. */}
         {systemReducedMotion ? (
           <p
             className="px-2 pb-2 text-xs text-[var(--color-text-secondary)]"

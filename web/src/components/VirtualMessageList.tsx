@@ -1,4 +1,14 @@
-import { memo, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useState } from "react";
+import {
+  memo,
+  useRef,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useCallback,
+  useMemo,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { measureElement as measureVirtualElement, useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { ArrowDownIcon } from "./Icons";
@@ -86,9 +96,15 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   highlightEventId,
   liveJumpActive,
   contextWindow,
+  contextTruncated = false,
+  contextLatestKey = false,
   className,
   topInsetPx = 0,
+  bottomInsetPx = 0,
   scrollRef,
+  captureSnapshotRef,
+  highlightVisibleMessageRef,
+  scrollLatestHost,
   onReply,
   onShowRecipients,
   onCopyLink,
@@ -136,6 +152,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   );
   const shouldVirtualize = shouldUseVirtualizedMessageList(displayMessages.length);
   const topInset = Math.max(0, Number(topInsetPx) || 0);
+  const bottomInset = Math.max(0, bottomInsetPx);
   const ownerViewKey = String(viewKey ?? groupId);
 
   const {
@@ -181,6 +198,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     initialOffset: Math.max(0, Number(initialScrollOffsetPx) || 0),
     overscan: VIRTUAL_OVERSCAN_ROWS,
     paddingStart: 72 + topInset,
+    paddingEnd: bottomInset,
   });
 
   // The default rule misjudges rows measured in one batch after a scroll jump
@@ -249,30 +267,8 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   useLayoutEffect(() => {
     const el = parentRef.current;
     setUnscrollable(!!el && !shouldVirtualize && el.scrollHeight - el.clientHeight < 8);
-  }, [displayMessages, shouldVirtualize]);
+  }, [bottomInset, displayMessages, shouldVirtualize]);
 
-  // Short lists cannot scroll far enough to rearm the top-load gate after a page
-  // with no visible results. Observe both the viewport and the message content:
-  // resizing the window or expanding an attachment can change that distance.
-  const [shortForHistory, setShortForHistory] = useState(false);
-  useLayoutEffect(() => {
-    const el = parentRef.current;
-    if (!el) return;
-    const measure = () => {
-      setShortForHistory(
-        el.clientHeight > 0 && el.scrollHeight - el.clientHeight <= HISTORY_TOP_REARM_PX,
-      );
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [displayMessages.length, shouldVirtualize, topInset]);
   // A stand-in for a message the reader did not see here is marked once the view opens on it,
   // as long as a reply jump's mark.
   const [arrivalHighlightId, setArrivalHighlightId] = useState("");
@@ -295,6 +291,30 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     },
     [],
   );
+  // A message asked for while its whole row is readable is marked where it is: a jump to it
+  // would open a new view, and the list would be laid out again under the reader.
+  const highlightVisibleMessage = useCallback(
+    (eventId: string) => {
+      const el = parentRef.current;
+      const row = getMessageRowById(eventId);
+      if (!el || !row || el.clientHeight <= 0) return false;
+      const box = el.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      if (item.top < box.top + topInset - 1 || item.bottom > box.bottom - bottomInset + 1)
+        return false;
+      markArrival(eventId);
+      return true;
+    },
+    [bottomInset, getMessageRowById, markArrival, topInset],
+  );
+  useLayoutEffect(() => {
+    if (!highlightVisibleMessageRef) return;
+    highlightVisibleMessageRef.current = highlightVisibleMessage;
+    return () => {
+      if (highlightVisibleMessageRef.current === highlightVisibleMessage)
+        highlightVisibleMessageRef.current = null;
+    };
+  }, [highlightVisibleMessage, highlightVisibleMessageRef]);
   const writeEngagedSnapshot = useCallback(
     (snapshot: ChatScrollSnapshot) => {
       if (engagedRef.current) onScrollSnapshot?.(snapshot);
@@ -511,7 +531,13 @@ const VirtualMessageListInner = function VirtualMessageListInner({
 
   useLayoutEffect(() => {
     captureScrollSnapshotRef.current = captureCurrentScrollSnapshot;
-  }, [captureCurrentScrollSnapshot]);
+    if (!captureSnapshotRef) return;
+    captureSnapshotRef.current = captureCurrentScrollSnapshot;
+    return () => {
+      if (captureSnapshotRef.current === captureCurrentScrollSnapshot)
+        captureSnapshotRef.current = null;
+    };
+  }, [captureCurrentScrollSnapshot, captureSnapshotRef]);
 
   const { activeRequestRef: activeSendScrollRequestRef, scrollToBottom } =
     useBottomScrollController({
@@ -536,6 +562,41 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     forceStickToBottomRef,
     scrollToBottom,
   });
+
+  // The viewport and the content both affect how far the reader can scroll.
+  const [shortForHistory, setShortForHistory] = useState(false);
+  const previousScrollLayout = useRef<{ height: number; bottomInset: number } | null>(null);
+  const followResizedLayout = useEffectEvent(() => {
+    if (!contextWindow && didInitialScrollRef.current && followModeRef.current === "follow") {
+      scheduleForceStickToBottom();
+    }
+  });
+  useLayoutEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const measure = () => {
+      const height = el.clientHeight;
+      if (height > 0) {
+        // Viewport height and the dock's measured tail room can change the end
+        // of the list without any change to the messages.
+        const previous = previousScrollLayout.current;
+        if (previous && (previous.height !== height || previous.bottomInset !== bottomInset)) {
+          followResizedLayout();
+        }
+        previousScrollLayout.current = { height, bottomInset };
+      }
+      setShortForHistory(height > 0 && el.scrollHeight - height <= HISTORY_TOP_REARM_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [bottomInset, displayMessages.length, shouldVirtualize, topInset]);
 
   const applyRestoredAnchor = useCallback(
     ({ anchorId, offsetPx }: { anchorId: string; offsetPx: number }) => {
@@ -1402,9 +1463,11 @@ const VirtualMessageListInner = function VirtualMessageListInner({
   const showManualHistory =
     !contextWindow && !!onLoadMore && hasMoreHistory && (hasActiveFilters || shortForHistory);
   // A list that fits on the page has nothing above it to run out of.
+  const truncatedContext = !!contextWindow && contextTruncated;
   const showHistoryStatus =
     showManualHistory ||
     isLoadingHistory ||
+    truncatedContext ||
     (!contextWindow && !hasMoreHistory && !shortForHistory);
   const nonVirtualTopMargin = getNonVirtualMessageListTopMargin({ topInset });
   const scrollLatestLabel = t("scrollToBottom");
@@ -1413,6 +1476,52 @@ const VirtualMessageListInner = function VirtualMessageListInner({
     chatUnreadCount > 0
       ? t("scrollToBottomUnread", { count: chatUnreadCount, displayCount: unreadDisplayCount })
       : "";
+  const latestButton = ((contextWindow && contextLatestKey) ||
+    (!readOnly && showScrollButton && !(unscrollable && chatUnreadCount <= 0))) && (
+    <button
+      type="button"
+      data-scroll-latest
+      onClick={(event) => {
+        // Focus the log before the key disappears or a context view is replaced.
+        if (
+          (event.detail === 0 || contextWindow) &&
+          document.activeElement === event.currentTarget
+        ) {
+          parentRef.current?.focus({ preventScroll: true });
+        }
+        markEngaged();
+        cancelPendingReplyFollow();
+        anchorRestoration.cancel();
+        if (contextWindow) {
+          onScrollButtonClick();
+          return;
+        }
+        // Explicitly resume follow through the virtualizer's next measurement.
+        // The first scroll event can still carry its previous rendered range.
+        setFollowMode("follow");
+        setAtBottom(true);
+        scheduleForceStickToBottom();
+        onScrollButtonClick();
+        const appendAnchor = captureContextAppend(parentRef.current?.scrollTop ?? 0);
+        if (onReachedContextEndRef.current?.(false, true) === true) {
+          prependCompensation.begin(appendAnchor);
+          lastScrollTopRef.current = parentRef.current?.scrollTop ?? 0;
+          setAtBottom(false);
+          setFollowMode("detached");
+          cancelPendingBottomScroll();
+        }
+      }}
+      aria-label={unreadLabel ? `${scrollLatestLabel} · ${unreadLabel}` : scrollLatestLabel}
+      title={unreadLabel ? `${scrollLatestLabel} · ${unreadLabel}` : scrollLatestLabel}
+    >
+      <ArrowDownIcon className="h-5 w-5" aria-hidden="true" />
+      {unreadLabel ? (
+        <span data-scroll-latest-count data-press-static title={unreadLabel} aria-hidden="true">
+          {unreadDisplayCount}
+        </span>
+      ) : null}
+    </button>
+  );
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1429,6 +1538,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
           overflowAnchor: "none",
           scrollbarGutter: "stable both-edges",
           scrollPaddingTop: topInset || undefined,
+          scrollPaddingBottom: bottomInset || undefined,
         }}
         onKeyDownCapture={(event) => {
           cancelForcedFollowOnKey(event);
@@ -1530,6 +1640,13 @@ const VirtualMessageListInner = function VirtualMessageListInner({
                       {t("loadingHistory", { defaultValue: "Loading..." })}
                     </span>
                   </div>
+                ) : truncatedContext ? (
+                  <div
+                    className="glass-panel rounded-full px-3 py-1.5 text-xs text-[var(--color-text-tertiary)] shadow-sm"
+                    data-context-truncated
+                  >
+                    {t("contextTruncated")}
+                  </div>
                 ) : (
                   <div className="glass-panel rounded-full px-3 py-1.5 text-xs text-[var(--color-text-tertiary)] shadow-sm">
                     {t("noMoreMessages", { defaultValue: "No more messages" })}
@@ -1555,6 +1672,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
               virtualItems={virtualizer.getVirtualItems()}
               totalVirtualSize={virtualizer.getTotalSize()}
               nonVirtualTopMargin={nonVirtualTopMargin}
+              nonVirtualBottomInset={bottomInset}
               contentRef={contentRef}
               messageTextById={messageTextById}
               actorById={actorById}
@@ -1610,50 +1728,7 @@ const VirtualMessageListInner = function VirtualMessageListInner({
         )}
       </div>
 
-      {/* Float over the log so returning to the latest message takes no reading height. */}
-      {!readOnly && showScrollButton && !(unscrollable && chatUnreadCount <= 0) && (
-        <button
-          type="button"
-          data-scroll-latest
-          onClick={(event) => {
-            // The button disappears after activation. Keep its focus in the log
-            // instead of dropping it onto the body when a context view is replaced.
-            // Focus first: entering the log cancels any earlier forced follow.
-            if (
-              (event.detail === 0 || contextWindow) &&
-              document.activeElement === event.currentTarget
-            ) {
-              parentRef.current?.focus({ preventScroll: true });
-            }
-            markEngaged();
-            cancelPendingReplyFollow();
-            anchorRestoration.cancel();
-            if (contextWindow) {
-              onScrollButtonClick();
-              return;
-            }
-            scrollToBottom({ force: true });
-            onScrollButtonClick();
-            const appendAnchor = captureContextAppend(parentRef.current?.scrollTop ?? 0);
-            if (onReachedContextEndRef.current?.(false, true) === true) {
-              prependCompensation.begin(appendAnchor);
-              lastScrollTopRef.current = parentRef.current?.scrollTop ?? 0;
-              setAtBottom(false);
-              setFollowMode("detached");
-              cancelPendingBottomScroll();
-            }
-          }}
-          aria-label={unreadLabel ? `${scrollLatestLabel} · ${unreadLabel}` : scrollLatestLabel}
-          title={unreadLabel ? `${scrollLatestLabel} · ${unreadLabel}` : scrollLatestLabel}
-        >
-          <ArrowDownIcon className="h-5 w-5" aria-hidden="true" />
-          {unreadLabel ? (
-            <span data-scroll-latest-count title={unreadLabel} aria-hidden="true">
-              {unreadDisplayCount}
-            </span>
-          ) : null}
-        </button>
-      )}
+      {scrollLatestHost ? createPortal(latestButton, scrollLatestHost) : latestButton}
     </div>
   );
 };

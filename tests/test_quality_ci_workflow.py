@@ -83,6 +83,7 @@ def test_pr_jobs_keep_quality_web_package_and_native_boundaries() -> None:
     assert jobs["ci-required"]["if"] == "always()"
     assert jobs["package"]["needs"] == "quality"
     assert "ruff check" in _runs(jobs["quality"])
+    assert "scripts/check_release_versions.py" in _runs(jobs["quality"])
     assert "python -m pytest -q" in _runs(jobs["quality"])
     assert "npm -C web test" in _runs(jobs["web"])
     assert "npm -C web run build" in _runs(jobs["web"])
@@ -113,9 +114,9 @@ def test_web_ci_uses_managed_node_and_composite_vite_plus_check() -> None:
 def test_native_empty_session_smoke_is_enabled_without_provider_secrets() -> None:
     steps = _workflow()["jobs"]["rust-linux"]["steps"]
     install = next(step for step in steps if step.get("name") == "Install verified native CLI versions")
-    assert "@openai/codex@0.170.0" in install["run"]
-    assert "@anthropic-ai/claude-code@2.1.327" in install["run"]
-    assert "@kilocode/cli@7.8.27" in install["run"]
+    assert "@openai/codex@0.172.0" in install["run"]
+    assert "@anthropic-ai/claude-code@2.1.332" in install["run"]
+    assert "@kilocode/cli@7.8.32" in install["run"]
     smoke = next(step for step in steps if step.get("name") == "Verify native sessions without external model access")
     assert smoke["timeout-minutes"] == "5"
     assert smoke["env"]["CCCC_CODEX_EMPTY_LIVE"] == "1"
@@ -152,7 +153,6 @@ def test_rust_linux_job_is_python_free_and_reuses_one_workspace() -> None:
     assert not any(item.startswith("actions/setup-python") for item in uses)
     assert "python -m" not in test_runs.lower()
     assert "pip install" not in test_runs.lower()
-    assert "scripts/check_version_parity.sh" not in test_runs
     # One workspace build serves every test step: a single-package selection
     # resolves dependency features differently and recompiles the workspace.
     assert "cargo nextest run --workspace --locked --profile ci\n" in test_runs

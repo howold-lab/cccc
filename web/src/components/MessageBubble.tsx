@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useMemo, useState } from "react";
+import { memo, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { FloatingPortal, autoUpdate, flip, offset, shift, useFloating } from "@floating-ui/react";
 import { useTranslation } from "react-i18next";
 import { useCopyFeedback } from "../hooks/useCopyFeedback";
@@ -20,12 +20,15 @@ import { projectCrossGroupRecipients, projectMessageMode } from "../utils/crossG
 import { connectGroupLabel, isCrossInstanceInboundMessage } from "../utils/crossInstanceMessages";
 import { getPresentationMessageRefs } from "../utils/presentationRefs";
 import { getVoiceDocumentMessageRefs } from "../utils/voiceDocumentRefs";
-import { getTaskMessageRefs } from "../utils/taskRefs";
+import { getTaskMessageRefs, getTaskRefStateKey, type TaskRefStateKey } from "../utils/taskRefs";
+import { isInboundCopy } from "../utils/inboundCopy";
+import { extractMessageTaskCandidateIds, type MessageTaskToken } from "../utils/mentionHighlight";
+import { getGroupTaskIndexEntry, useGroupTaskCandidateKey } from "../hooks/chat/useGroupTaskIndex";
 import { isRedundantWecomImagePlaceholder } from "../utils/messageAttachments";
 import { getMessageInsight } from "../utils/messagePerspective";
 import { getDelegationDisplayText, isDelegationSourceOutbound } from "./messageBubbleDelegation";
-import { MessageActions } from "./messageBubble/MessageActions";
 import { MessagePathContext, messagePathTarget } from "./messageBubble/messagePathContext";
+import { MessageHeadActions } from "./messageBubble/MessageRowActions";
 import {
   sendQuickReply,
   type QuickReplySource,
@@ -41,6 +44,7 @@ import {
   getSenderDisplayName,
 } from "./messageBubble/model";
 import { ActorAvatar } from "./ActorAvatar";
+import { normalizeAvatarBadge } from "../utils/actorAvatarBadge";
 import { formatEventLine, mayContainMarkdown } from "./messageBubble/helpers";
 import { AgentStateTooltip } from "./messageBubble/AgentStateTooltip";
 import { MessageContent } from "./messageBubble/MessageContent";
@@ -70,6 +74,7 @@ import { mergeObligationStatus, mergeUserRequestStatus } from "../utils/mergeLed
 import {
   localizedAnswerReceipt,
   pendingReplyView,
+  questionDisplayParts,
   recordedQuestionText,
 } from "../features/pendingReplies/model";
 import { LivePendingStatusContext } from "../features/pendingReplies/liveStatusContext";
@@ -170,7 +175,12 @@ export const MessageBubble = memo(
     const liveStatus = liveEntry?.status;
     const replyEvent = useMemo(() => {
       if (liveEntry === undefined) return ev;
-      if (!liveStatus && ev._user_request?.reply_event_id && ev._obligation_status?.user?.replied)
+      if (
+        !liveStatus &&
+        ev._user_request &&
+        ((ev._user_request.reply_event_id && ev._obligation_status?.user?.replied) ||
+          ev._obligation_status?.user?.cancelled)
+      )
         return ev;
       return {
         ...ev,
@@ -267,6 +277,10 @@ export const MessageBubble = memo(
       typeof msgData?.sender_avatar_path === "string"
         ? String(msgData.sender_avatar_path || "").trim()
         : "";
+    const senderSnapshotAvatarBadge = useMemo(
+      () => normalizeAvatarBadge(msgData?.sender_avatar_badge),
+      [msgData?.sender_avatar_badge],
+    );
     const displayedMessageMode = projectMessageMode(msgData);
     const replyRequested = displayedMessageMode === "request_reply";
     // With 'Waiting for you' indicators off, a request to the user reads as an
@@ -313,9 +327,7 @@ export const MessageBubble = memo(
     const bubbleBodyText = useMemo(() => {
       if (replyView?.question) {
         if (replyView.state === "pending")
-          return [replyView.question.context, replyView.question.prompt]
-            .filter(Boolean)
-            .join("\n\n");
+          return questionDisplayParts(replyView.question).filter(Boolean).join("\n\n");
         if (replyView.state === "answered" || replyView.state === "withdrawn")
           return recordedQuestionText(replyView.question, t("pendingReply.recommended"));
       }
@@ -344,6 +356,103 @@ export const MessageBubble = memo(
       [msgData?.refs],
     );
     const taskRefs = useMemo(() => getTaskMessageRefs(msgData?.refs), [msgData?.refs]);
+    const inboundCopy = useMemo(() => isInboundCopy(ev), [ev]);
+    const rawBodyTaskCandidateIds = useMemo(() => {
+      if (inboundCopy || !messageText) return [] as string[];
+      const cardIds = new Set(
+        taskRefs
+          .map((ref) =>
+            String(ref.task_id || "")
+              .trim()
+              .toUpperCase(),
+          )
+          .filter(Boolean),
+      );
+      return extractMessageTaskCandidateIds(messageText).filter((id) => !cardIds.has(id));
+    }, [inboundCopy, messageText, taskRefs]);
+    const groupTaskCandidateKey = useGroupTaskCandidateKey(groupId, rawBodyTaskCandidateIds);
+    const resolvedTaskTokenKey = useMemo(() => {
+      if (!rawBodyTaskCandidateIds.length) return "";
+      const indexStates = new Map<string, boolean>();
+      if (groupTaskCandidateKey) {
+        for (const pair of groupTaskCandidateKey.split(",")) {
+          const [id, muted] = pair.split(":");
+          if (id) indexStates.set(id, muted === "1");
+        }
+      }
+      const parts: string[] = [];
+      for (const id of rawBodyTaskCandidateIds) {
+        if (indexStates.has(id)) {
+          parts.push(`${id}:${indexStates.get(id) ? "1" : "0"}`);
+          continue;
+        }
+        const fallback = taskById.get(id);
+        if (!fallback) continue;
+        const status = String(fallback.status || "")
+          .trim()
+          .toLowerCase();
+        const muted = status === "done" || status === "archived";
+        parts.push(`${id}:${muted ? "1" : "0"}`);
+      }
+      return parts.join(",");
+    }, [groupTaskCandidateKey, rawBodyTaskCandidateIds, taskById]);
+    const taskTokens = useMemo<readonly MessageTaskToken[]>(() => {
+      if (!resolvedTaskTokenKey) return [];
+      return resolvedTaskTokenKey.split(",").map((pair) => {
+        const [id, muted] = pair.split(":");
+        return { id, muted: muted === "1" };
+      });
+    }, [resolvedTaskTokenKey]);
+    const tooltipLookupRef = useRef({ groupId, taskById, t });
+    tooltipLookupRef.current = { groupId, taskById, t };
+    const getTaskTooltip = useCallback((taskId: string) => {
+      const { groupId: gid, taskById: byId, t: tr } = tooltipLookupRef.current;
+      const canonical = String(taskId || "")
+        .trim()
+        .toUpperCase();
+      if (!canonical) return "";
+      const liveTask = byId.get(canonical) ?? null;
+      const indexEntry = getGroupTaskIndexEntry(gid, canonical);
+      const title = String(liveTask?.title || indexEntry?.title || "").trim();
+      const ref: TaskMessageRef = {
+        kind: "task_ref",
+        task_id: canonical,
+        title: indexEntry?.title,
+        status: indexEntry?.status,
+      };
+      const stateKey: TaskRefStateKey = getTaskRefStateKey(ref, liveTask);
+      const labels: Record<TaskRefStateKey, string> = {
+        planned: tr("taskRefStatePlanned", { defaultValue: "Planned" }),
+        active: tr("taskRefStateActive", { defaultValue: "Active" }),
+        handoff: tr("taskRefStateHandoff", { defaultValue: "Handoff" }),
+        waiting_user: tr("taskRefStateWaitingUser", { defaultValue: "Waiting user" }),
+        blocked: tr("taskRefStateBlocked", { defaultValue: "Blocked" }),
+        done: tr("taskRefStateDone", { defaultValue: "Done" }),
+        archived: tr("taskRefStateArchived", { defaultValue: "Archived" }),
+        linked: tr("taskRefStateLinked", { defaultValue: "Linked" }),
+      };
+      const stateLabel = labels[stateKey];
+      return title ? `${canonical} · ${title} · ${stateLabel}` : `${canonical} · ${stateLabel}`;
+    }, []);
+    const handleOpenInlineTask = useCallback(
+      (taskId: string) => {
+        const canonical = String(taskId || "")
+          .trim()
+          .toUpperCase();
+        if (!canonical || !onOpenTaskRef) return;
+        const indexEntry = getGroupTaskIndexEntry(groupId, canonical);
+        onOpenTaskRef(
+          {
+            kind: "task_ref",
+            task_id: canonical,
+            title: indexEntry?.title,
+            status: indexEntry?.status,
+          },
+          ev,
+        );
+      },
+      [ev, groupId, onOpenTaskRef],
+    );
     const voiceDocumentRefs = useMemo(
       () => getVoiceDocumentMessageRefs(msgData?.refs),
       [msgData?.refs],
@@ -485,12 +594,27 @@ export const MessageBubble = memo(
       senderSnapshotTitle,
       t,
     ]);
-    const senderAvatarUrl = useMemo(() => {
-      return (
-        buildSenderAvatarUrl(blobGroupId, senderSnapshotAvatarPath) ||
-        String(senderActor?.avatar_url || "").trim()
-      );
-    }, [blobGroupId, senderActor?.avatar_url, senderSnapshotAvatarPath]);
+    const { senderAvatarUrl, senderAvatarBadge } = useMemo(() => {
+      const snapshotAvatarUrl = buildSenderAvatarUrl(blobGroupId, senderSnapshotAvatarPath);
+      const hasEventAvatarSnapshot = Boolean(snapshotAvatarUrl || senderSnapshotAvatarBadge);
+      return {
+        senderAvatarUrl: snapshotAvatarUrl
+          ? snapshotAvatarUrl
+          : hasEventAvatarSnapshot
+            ? ""
+            : String(senderActor?.avatar_url || "").trim(),
+        senderAvatarBadge: snapshotAvatarUrl
+          ? null
+          : senderSnapshotAvatarBadge ||
+            (hasEventAvatarSnapshot ? null : normalizeAvatarBadge(senderActor?.avatar_badge)),
+      };
+    }, [
+      blobGroupId,
+      senderActor?.avatar_badge,
+      senderActor?.avatar_url,
+      senderSnapshotAvatarBadge,
+      senderSnapshotAvatarPath,
+    ]);
     const senderRuntime = senderSnapshotRuntime || String(senderActor?.runtime || "").trim();
     const sourceLabel = useMemo(() => {
       if (msgData?.src_instance_id)
@@ -669,7 +793,10 @@ export const MessageBubble = memo(
               shouldRenderMarkdown={shouldRenderMarkdown}
               isDark={isDark}
               mentionTokens={mentionTokens}
+              taskTokens={taskTokens}
               paths={messagePaths}
+              onOpenTask={onOpenTaskRef ? handleOpenInlineTask : undefined}
+              getTaskTooltip={getTaskTooltip}
             />
           }
           isUserMessage={isUserMessage}
@@ -680,6 +807,7 @@ export const MessageBubble = memo(
           voiceDocumentRefs={voiceDocumentRefs}
           taskRefs={taskRefs}
           taskById={taskById}
+          foreignCopy={inboundCopy}
           insight={insight}
           blobAttachments={blobAttachments}
           blobGroupId={blobGroupId}
@@ -776,6 +904,7 @@ export const MessageBubble = memo(
               {isUserMessage ? null : (
                 <ActorAvatar
                   avatarUrl={senderAvatarUrl || undefined}
+                  avatarBadge={senderAvatarBadge || undefined}
                   runtime={senderRuntime || undefined}
                   title={senderDisplayName}
                   isDark={isDark}
@@ -817,14 +946,14 @@ export const MessageBubble = memo(
               {t("showInConversation")}
             </button>
           ) : null}
-          <MessageActions part="bar" {...messageActionProps} />
-          <MessageActions part="menu" {...messageActionProps} />
+          <MessageHeadActions actions={messageActionProps} />
         </div>
         {agentStateTooltip}
         <div className="lcd-row-body">
           <div className={classNames("lcd-row-content", isStreaming ? "lcd-row-streaming" : "")}>
             {bubbleContent}
           </div>
+          {/* A message's delivery status sits under it; its actions are in its head. */}
           {messageFooter}
         </div>
       </div>

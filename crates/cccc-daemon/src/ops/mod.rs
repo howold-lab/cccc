@@ -1,10 +1,12 @@
 pub(crate) mod actor_activity;
+mod actor_avatar;
 pub(crate) mod actor_delivery;
 pub(crate) mod actor_delivery_preamble;
 mod actor_delivery_render;
 pub(crate) mod actor_delivery_worker;
 mod actor_listing;
-mod actor_profile_runtime;
+pub(crate) mod actor_profile_runtime;
+mod actor_retirement;
 pub(crate) mod actor_runtime;
 mod actor_runtime_status;
 #[cfg(test)]
@@ -54,7 +56,7 @@ mod hermes_runtime;
 mod im;
 pub(crate) mod instruction_files;
 #[cfg(test)]
-mod isolated_test;
+pub(crate) mod isolated_test;
 pub(crate) mod local_headless;
 pub(crate) mod local_sessions;
 mod maintenance;
@@ -87,6 +89,9 @@ pub(crate) mod runtime_delivery;
 mod runtime_mcp;
 pub(crate) mod runtime_restore;
 mod runtime_session;
+pub use runtime_session::{GrokWorkspaceKey, grok_provider_cwd};
+#[cfg(test)]
+mod context_tests;
 mod runtime_state;
 mod settings;
 mod task_list;
@@ -96,7 +101,7 @@ mod terminal_text;
 mod voice_notifications;
 pub(crate) mod voice_secretary;
 mod web_model_connectors;
-mod working_state;
+pub(crate) mod working_state;
 #[cfg(test)]
 mod working_state_tests;
 
@@ -116,6 +121,7 @@ pub(crate) fn resolve_operation(request: &DaemonRequest) -> Option<Operation> {
         actors::resolve_operation,
         actor_switch::resolve_operation,
         local_sessions::resolve_operation,
+        crate::session_node_host::resolve_operation,
         automation_config::resolve_operation,
         assistants::resolve_operation,
         capabilities::resolve_operation,

@@ -26,6 +26,7 @@ async fn analyst(home: &HomeLayout, root: &Path) -> AnalystSession {
             command: vec!["agy".into(), "--model=gemini-fixture".into()],
             environment: BTreeMap::from([("AGY_FIXTURE_CLI".into(), "/bin/true".into())]),
             resume_thread_id: None,
+            grok_resume_workspace_path: None,
         },
     )
     .await
@@ -54,7 +55,7 @@ async fn completion(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn antigravity_voice_default_approves_and_drains_queue_on_new_and_resumed_sessions() {
     let (temp, home) = fixture();
-    let settings = cccc_contracts::CodexVoiceAnalystSettings {
+    let settings = cccc_contracts::AgentRuntimeSettings {
         runtime: ActorRuntime::Antigravity,
         runtime_mode: RuntimeMode::Acp,
         command: Vec::new(),
@@ -81,6 +82,7 @@ async fn antigravity_voice_default_approves_and_drains_queue_on_new_and_resumed_
                     command: resolved.command,
                     environment: resolved.environment,
                     resume_thread_id: resume.clone(),
+                    grok_resume_workspace_path: None,
                 },
             )
             .await

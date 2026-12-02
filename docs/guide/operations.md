@@ -98,7 +98,7 @@ yourself keep running. On Linux and Apple Silicon Macs running the native arm64 
 | Groups, messages, tasks, context, automation rules | Kept; they are files in `CCCC_HOME`. Each Group keeps its state, and the agents of a stopped Group are not started. |
 | Message delivery | Delivery, read and reply records are kept. Send messages not yet handed over are delivered. A handoff without a recorded result becomes uncertain and is not resent; see [Delivery and recovery](runtimes.md#delivery-and-recovery). |
 | Agents CCCC manages | CCCC tries to start the enabled agents of a running Group again; in a paused Group, headless agents are not started. The live terminal, its input mode and its output buffer are not carried over, and a turn that was running does not continue. Whether an agent picks up its previous conversation depends on its [runtime](runtimes.md). With durable persistence on, earlier terminal output stays readable ([Terminal history](terminal-history.md#cursor-and-restart-boundaries)). |
-| [Sessions you started](local-sessions.md) | They keep running, but CCCC tool calls fail while the daemon is down. Their receive channel reconnects after start, and messages waiting for them are delivered. |
+| [Sessions you started](local-sessions.md) | They keep running, but CCCC tool calls fail while the daemon is down. Their receive channel reconnects after start, and messages waiting for them are delivered. Paired remote device sessions are hosted by the daemon: restarting only Web keeps direct device connections up, while restarting the daemon closes the gateway on shutdown and restores a configured gateway with enabled devices once the daemon listener is ready. |
 | Automation | Rules and their schedule clocks are kept. An enabled rule whose clock fell due while the daemon was down fires once, on the first scheduler tick that can carry it out: nothing runs while its Group is paused or stopped, and a notification with no enabled recipient waits. Resuming a paused Group resets the clocks, so runs missed while it was paused are skipped. |
 | [Voice secretary](voice-secretary.md) | Its shared conversation is not restored. |
 | [CCCC Connect](connect.md) | Pairing, queued messages and bounded retries continue. |
@@ -167,6 +167,18 @@ reattach the agents.
 - For a manual replacement, run `cccc daemon stop` with the newer executable
   and confirm the managed agents exited before replacing it. An older version
   can start a second copy of an agent that is still running.
+
+Versions before 0.4.63 do not recognize the Qoder CLI (`qoder`) and Mistral
+Vibe (`vibe`) runtimes. Before returning to such a version, use the newer
+executable to switch these to a runtime the older version knows:
+- every agent set to Qoder or Vibe;
+- Chet, if set to Qoder or Vibe;
+- the Voice Secretary, if set to Qoder.
+
+This includes a runtime chosen through a Runtime Profile. Otherwise the older
+version cannot read the Group of such an agent, cannot read the instance
+settings that hold Chet and the Voice Secretary, and cannot resolve a Profile
+that names either runtime. Groups and history are kept.
 
 ### Restarting CCCC without checking for a release
 
@@ -261,9 +273,11 @@ python -m pip install -U "cccc-pair>=0.4.36"
 ```
 
 To update from CCCC itself, open **Settings > This instance > Update** in the Web, or
-type `/update` in the terminal interface that `cccc` starts. CCCC looks for a newer
-release only when asked. It shows the installed and latest versions with a link to the
-release notes, and says so when the check fails. On Linux and Apple Silicon Macs,
+type `/update` in the terminal interface that `cccc` starts. Official builds
+serving the normal Web interface check for releases about once a day. You can
+turn off scheduled checks in the Web's Update settings. A manual check shows
+the installed and latest versions with a link to the release notes, or reports
+that the check failed. On Linux and Apple Silicon Macs,
 when the website installer installed CCCC and the `cccc` or `cccc web` that
 serves this Web also started its daemon, select **Update now** in the Web and
 choose how to handle your agents.
@@ -296,7 +310,7 @@ first; the installer refuses `pip-v1` ownership even when
 ```bash
 cccc doctor
 cccc daemon status
-cccc mcp
+cccc runtime list
 ```
 
 Run a small end-to-end smoke:
@@ -384,7 +398,7 @@ Expected: the result contains the created NotebookLM `source_id`.
 
 ### Disconnect safely (core workflows keep running)
 
-Use **Disconnect Google** in the Notebook settings to remove this machine's
+Use **Disconnect** in the Notebook settings' **Google Account** card to remove this machine's
 stored credential and disable provider access from this installation.
 
 Expected after disconnect:

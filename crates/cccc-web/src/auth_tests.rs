@@ -17,6 +17,25 @@ fn group_authorization_uses_the_decoded_route_identity() {
     let other = group_from_path("/api/v1/groups/g_other/pins").expect("other Group identity");
     assert!(!principal.allows(&other));
     assert!(requires_admin(&Method::DELETE, &path));
+    // A Group token that may set a member's avatar may also reset it.
+    let avatar = "/api/v1/groups/g_one/actors/peer/avatar";
+    for method in [Method::POST, Method::PUT, Method::DELETE] {
+        assert!(!requires_admin(&method, avatar), "{method}");
+    }
+    assert!(requires_admin(
+        &Method::DELETE,
+        "/api/v1/groups/g_one/actors/peer"
+    ));
+    assert!(requires_admin(&Method::DELETE, "/api/v1/groups/g_one"));
+    // A member named `avatar` is still removed only by an administrator.
+    assert!(requires_admin(
+        &Method::DELETE,
+        "/api/v1/groups/g_one/actors/avatar"
+    ));
+    assert!(requires_admin(
+        &Method::DELETE,
+        "/api/v1/groups/g_one/actors/peer/avatar/extra"
+    ));
     assert_eq!(group_from_path("/api/v1/groups/copy/preview_import"), None);
 }
 
@@ -41,9 +60,14 @@ fn process_recovery_requires_an_administrator_for_reads_and_changes() {
 
 #[test]
 fn attended_update_requires_an_administrator() {
-    for method in [Method::GET, Method::POST] {
-        assert!(requires_admin(&method, "/api/v1/update/start"));
-        assert!(!is_public(&method, "/api/v1/update/start"));
+    for (method, path) in [
+        (Method::GET, "/api/v1/update/status"),
+        (Method::POST, "/api/v1/update/start"),
+        (Method::PUT, "/api/v1/update/automatic"),
+        (Method::POST, "/api/v1/update/notice/dismiss"),
+    ] {
+        assert!(requires_admin(&method, path));
+        assert!(!is_public(&method, path));
     }
 }
 

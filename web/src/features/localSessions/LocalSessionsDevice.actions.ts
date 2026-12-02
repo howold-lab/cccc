@@ -2,15 +2,15 @@ import { act } from "react";
 import { expect, vi } from "vite-plus/test";
 import enLayout from "../../i18n/locales/en/layout.json";
 import enCommon from "../../i18n/locales/en/common.json";
-import { sessionPickerActions } from "./LocalSessionsButton.actions";
+import { sessionPickerActions } from "./LocalSessionsPicker.actions";
 
 /** Network and clipboard are boundaries; real dialog, hook, timer and controls run. */
-export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
+export async function verifyPairingTicketFlow(open: () => Promise<void>) {
   vi.useFakeTimers();
   const labels = enLayout.sessionNodes;
   const t = (key: string) =>
     key.split(".").reduce<unknown>((v, k) => (v as Record<string, unknown>)[k], enLayout) as string;
-  const { click, button } = sessionPickerActions(t);
+  const { click, button, show } = sessionPickerActions(t);
   const ticket = "synthetic-ticket-not-for-a-real-device";
   let complete!: (response: Response) => void;
   const request = vi.fn(async (_url: unknown, init?: RequestInit) => {
@@ -18,7 +18,10 @@ export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
       return new Promise<Response>((resolve) => {
         complete = resolve;
       });
-    return Response.json({ ok: true, result: { supported: true, devices: [] } });
+    return Response.json({
+      ok: true,
+      result: { supported: true, devices: [], supported_runtimes: ["codex", "claude"] },
+    });
   });
   vi.stubGlobal("fetch", request);
   const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
@@ -53,32 +56,29 @@ export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
   };
   try {
     await open();
-    const statuses = Array.from(
-      document.querySelectorAll('[role="status"]'),
-      (el) => el.textContent,
-    );
-    expect(statuses).toContain(enLayout.localSessions.listening);
-    const apps = document.querySelector(`ul[aria-label="${enLayout.localSessions.setupRuntime}"]`);
-    expect(Array.from(apps?.querySelectorAll("li") || [], (li) => li.textContent)).toEqual([
-      "Codex",
-      "Claude Code",
-      "Pi",
-      "OpenCode",
-    ]);
-    for (const [title, description] of [
-      [enLayout.localSessions.localSetup, enLayout.localSessions.localSetupDescription],
-      [enLayout.localSessions.addDevice, enLayout.localSessions.deviceSetupDescription],
-    ]) {
-      const entry = button(title);
-      expect(document.getElementById(entry.getAttribute("aria-describedby")!)?.textContent).toBe(
-        description,
-      );
-    }
+    await show("other");
     await click(button(enLayout.localSessions.addDevice));
-    expect(document.querySelector("[data-modal-header] bdi")).toBeNull();
     const preparation = document.querySelector(`section[aria-label="${labels.prepareTitle}"]`)!;
     expect(preparation).not.toBeNull();
+    expect(preparation.textContent).toContain(labels.scopeHint);
     expect(preparation.textContent).toContain(labels.runtimeHint);
+    const commandPre = preparation.querySelector("pre")!;
+    expect(commandPre.textContent).toBe(
+      "cccc sessions node connect --runtime codex --ticket-stdin",
+    );
+    expect(commandPre.className).not.toContain("[overflow-wrap:anywhere]");
+    expect(
+      [...commandPre.querySelectorAll("span.whitespace-nowrap")].map((token) => token.textContent),
+    ).toEqual(["cccc", "sessions", "node", "connect", "--runtime", "codex", "--ticket-stdin"]);
+    const connectors = [
+      ...preparation.querySelectorAll(`ol[aria-label="${labels.progress}"] li > span.border-t`),
+    ];
+    expect(connectors).toHaveLength(2);
+    expect(
+      connectors.every(
+        (line) => line.classList.contains("hidden") && line.classList.contains("sm:inline-block"),
+      ),
+    ).toBe(true);
     const command = "cccc sessions node connect --runtime codex --ticket-stdin";
     expect(button(labels.create).disabled).toBe(false);
     expect(button(labels.copyConnectCommand).textContent).toBe(labels.copyCommandText);
@@ -90,13 +90,13 @@ export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
     await click(button(labels.copyConnectCommand));
     expect(write).toHaveBeenLastCalledWith(command);
     expect(write.mock.calls[0][0]).not.toContain(ticket);
-    const legacy = Array.from(preparation.querySelectorAll("details")).find(
-      (x) => x.querySelector("summary")?.textContent === labels.legacyTitle,
+    const codexNotes = Array.from(preparation.querySelectorAll("details")).find(
+      (x) => x.querySelector("summary")?.textContent === labels.codexRequirements,
     )!;
-    await click(legacy.querySelector("summary"));
-    expect(legacy.open).toBe(true);
+    await click(codexNotes.querySelector("summary"));
+    expect(codexNotes.open).toBe(true);
     expect(preparation.querySelectorAll("pre")).toHaveLength(1);
-    expect(legacy.textContent).toContain(labels.legacyHint);
+    expect(codexNotes.textContent).toContain(labels.codexRequirementHint);
     await click(button(labels.enableApp));
     await click(document.querySelector('[role="menuitemradio"][data-value="claude"]'));
     await click(button(labels.copyConnectCommand));
@@ -122,11 +122,27 @@ export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
     expect(preparation.textContent).toContain(labels.prepareHint);
     expect(document.body.textContent).not.toContain(labels.online);
     expect(write).toHaveBeenLastCalledWith(ticket);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(labels.copyFailed);
+    const alert = document.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(labels.copyFailed);
+    expect(alert?.className).toContain("text-[var(--color-accent-danger)]");
     expect(document.body.textContent).not.toContain(ticket);
     expect([...document.querySelectorAll("textarea")].some((area) => area.value === ticket)).toBe(
       false,
     );
+    await click(button(labels.showTicket));
+    const revealed = document.querySelector<HTMLTextAreaElement>(
+      `textarea[aria-label="${labels.ticketLabel}"]`,
+    );
+    expect(revealed?.readOnly).toBe(true);
+    expect(revealed?.value).toBe(ticket);
+    await click(button(labels.hideTicket));
+    expect(document.querySelector(`textarea[aria-label="${labels.ticketLabel}"]`)).toBeNull();
+    expect(document.body.textContent).not.toContain(ticket);
+    await click(button(labels.showTicket));
+    expect(
+      document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${labels.ticketLabel}"]`)
+        ?.value,
+    ).toBe(ticket);
     await click(button(labels.copyTicket));
     expect(write).toHaveBeenLastCalledWith(ticket);
     expect(posts()).toBe(1);
@@ -145,7 +161,14 @@ export async function verifyEmptyDeviceFlow(open: () => Promise<void>) {
       ),
     );
     expect(written).toEqual([nextTicket]);
+    expect(document.querySelector(`textarea[aria-label="${labels.ticketLabel}"]`)).toBeNull();
+    await click(button(labels.showTicket));
+    expect(
+      document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${labels.ticketLabel}"]`)
+        ?.value,
+    ).toBe(nextTicket);
     await act(async () => vi.advanceTimersByTimeAsync(1001));
+    expect(document.querySelector(`textarea[aria-label="${labels.ticketLabel}"]`)).toBeNull();
     expect(preparation.textContent).toContain(labels.ticketExpired);
     expect(button(labels.copyTicket)).toBeUndefined();
     expect(document.querySelector('[role="alert"]')).toBeNull();

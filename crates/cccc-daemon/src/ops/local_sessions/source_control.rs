@@ -179,7 +179,10 @@ pub(super) fn project(
     let mut states = serde_json::Map::new();
     let mut removed = Vec::new();
     for record in records {
-        let state = stored::state(home, &record.source_id).map_err(OpError::io)?;
+        let Ok(state) = stored::state(home, &record.source_id) else {
+            // Leave the unavailable source out of the management projection.
+            continue;
+        };
         let diagnostic = if state.access_blocked {
             cccc_contracts::source_control::SourceDiagnostic::default()
         } else {
@@ -191,16 +194,6 @@ pub(super) fn project(
         );
         if state.access_blocked {
             removed.push(record.source(false));
-        }
-    }
-    if let Some(sources) = result.get("sources").and_then(Value::as_array) {
-        for source in sources {
-            if let Some(id) = source["source_id"]
-                .as_str()
-                .filter(|id| cccc_core::session_nodes::is_remote_source(id))
-            {
-                states.insert(id.into(), json!({"control":SourceControl {supported:false,reason_code:Some("remote_source_control_unsupported".into()),..SourceControl::default()},"diagnostic":cccc_contracts::source_control::SourceDiagnostic::default()}));
-            }
         }
     }
     result.insert(

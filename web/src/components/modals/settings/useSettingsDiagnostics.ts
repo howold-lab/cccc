@@ -48,8 +48,9 @@ export function useSettingsDiagnostics(args: {
   const [tailBusy, setTailBusy] = useState(false);
   const [tailCopyInfo, setTailCopyInfo] = useState("");
 
-  // Global observability (developer mode)
+  // Global observability (developer mode: draft vs saved daemon state)
   const [developerMode, setDeveloperMode] = useState(false);
+  const [savedDeveloperMode, setSavedDeveloperMode] = useState(false);
   const [terminalBacklogMiB, setTerminalBacklogMiB] = useState(10);
   const [terminalScrollbackLines, setTerminalScrollbackLines] = useState(8000);
   const [peerRuntimeVisibility, setPeerRuntimeVisibility] =
@@ -57,6 +58,13 @@ export function useSettingsDiagnostics(args: {
   const [assistantRuntimeVisibility, setAssistantRuntimeVisibility] =
     useState<RuntimeVisibilityMode>("hidden");
   const [obsBusy, setObsBusy] = useState(false);
+  const [savedObservability, setSavedObservability] = useState<{
+    developerMode: boolean;
+    terminalBacklogMiB: number;
+    terminalScrollbackLines: number;
+    peerRuntimeVisibility: RuntimeVisibilityMode;
+    assistantRuntimeVisibility: RuntimeVisibilityMode;
+  } | null>(null);
   const observabilityLoaded = useRef(false);
 
   // Developer-mode debug views
@@ -122,36 +130,52 @@ export function useSettingsDiagnostics(args: {
   useEffect(() => {
     if (!isOpen) {
       observabilityLoaded.current = false;
+      setSavedDeveloperMode(false);
+      setSavedObservability(null);
     }
   }, [isOpen]);
+
+  // Load and save both adopt the daemon's values, and record them as the saved baseline the
+  // save bar compares the drafts with.
+  const applyObservability = (obs: api.Observability) => {
+    useObservabilityStore.getState().setFromObs(obs);
+    const saved = Boolean(obs.developer_mode);
+    setSavedDeveloperMode(saved);
+    setDeveloperMode(saved);
+    const perActorBytes = Number(obs.terminal_transcript?.per_actor_bytes || 0);
+    const backlogMiB =
+      Number.isFinite(perActorBytes) && perActorBytes > 0
+        ? Math.max(1, Math.round(perActorBytes / (1024 * 1024)))
+        : null;
+    if (backlogMiB !== null) setTerminalBacklogMiB(backlogMiB);
+    const scrollback = Number(obs.terminal_ui?.scrollback_lines || 0);
+    const scrollbackLines =
+      Number.isFinite(scrollback) && scrollback > 0 ? Math.max(1000, Math.round(scrollback)) : null;
+    if (scrollbackLines !== null) setTerminalScrollbackLines(scrollbackLines);
+    const peer = normalizeRuntimeVisibilityMode(
+      obs.runtime_visibility?.peer_runtime,
+      DEFAULT_PEER_RUNTIME_VISIBILITY,
+    );
+    const assistant = normalizeRuntimeVisibilityMode(
+      obs.runtime_visibility?.assistant_runtime,
+      DEFAULT_ASSISTANT_RUNTIME_VISIBILITY,
+    );
+    setPeerRuntimeVisibility(peer);
+    setAssistantRuntimeVisibility(assistant);
+    setSavedObservability((current) => ({
+      developerMode: saved,
+      terminalBacklogMiB: backlogMiB ?? current?.terminalBacklogMiB ?? 10,
+      terminalScrollbackLines: scrollbackLines ?? current?.terminalScrollbackLines ?? 8000,
+      peerRuntimeVisibility: peer,
+      assistantRuntimeVisibility: assistant,
+    }));
+  };
 
   const loadObservability = async () => {
     try {
       const resp = await api.fetchObservability();
       if (resp.ok && resp.result?.observability) {
-        const obs = resp.result.observability;
-        useObservabilityStore.getState().setFromObs(obs);
-        setDeveloperMode(Boolean(obs.developer_mode));
-        const perActorBytes = Number(obs.terminal_transcript?.per_actor_bytes || 0);
-        if (Number.isFinite(perActorBytes) && perActorBytes > 0) {
-          setTerminalBacklogMiB(Math.max(1, Math.round(perActorBytes / (1024 * 1024))));
-        }
-        const scrollbackLines = Number(obs.terminal_ui?.scrollback_lines || 0);
-        if (Number.isFinite(scrollbackLines) && scrollbackLines > 0) {
-          setTerminalScrollbackLines(Math.max(1000, Math.round(scrollbackLines)));
-        }
-        setPeerRuntimeVisibility(
-          normalizeRuntimeVisibilityMode(
-            obs.runtime_visibility?.peer_runtime,
-            DEFAULT_PEER_RUNTIME_VISIBILITY,
-          ),
-        );
-        setAssistantRuntimeVisibility(
-          normalizeRuntimeVisibilityMode(
-            obs.runtime_visibility?.assistant_runtime,
-            DEFAULT_ASSISTANT_RUNTIME_VISIBILITY,
-          ),
-        );
+        applyObservability(resp.result.observability);
       }
     } catch (e) {
       console.error("Failed to load observability settings:", e);
@@ -291,11 +315,11 @@ export function useSettingsDiagnostics(args: {
   }, [isOpen, scope, globalTab]);
 
   useEffect(() => {
-    if (!isOpen || !developerMode) return;
+    if (!isOpen || !savedDeveloperMode) return;
     if (scope !== "global" || globalTab !== "developer") return;
     void loadLogTail();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Keep refresh tied to modal/view controls; callback identity is not meaningful here.
-  }, [developerMode, globalTab, groupId, isOpen, logComponent, logLines, scope]);
+  }, [globalTab, groupId, isOpen, logComponent, logLines, savedDeveloperMode, scope]);
 
   const copyTailLastLines = async (lineCount: number) => {
     const n = Math.max(1, Math.min(200, Number(lineCount || 0) || 50));
@@ -371,6 +395,15 @@ export function useSettingsDiagnostics(args: {
     }
   };
 
+  // Until the saved values are known, Save stays available as it always was.
+  const observabilityDirty =
+    savedObservability === null ||
+    developerMode !== savedObservability.developerMode ||
+    Number(terminalBacklogMiB) !== savedObservability.terminalBacklogMiB ||
+    Number(terminalScrollbackLines) !== savedObservability.terminalScrollbackLines ||
+    peerRuntimeVisibility !== savedObservability.peerRuntimeVisibility ||
+    assistantRuntimeVisibility !== savedObservability.assistantRuntimeVisibility;
+
   const handleSaveObservability = async () => {
     setObsBusy(true);
     try {
@@ -388,29 +421,7 @@ export function useSettingsDiagnostics(args: {
         assistantRuntimeVisibility,
       });
       if (resp.ok && resp.result?.observability) {
-        const obs = resp.result.observability;
-        useObservabilityStore.getState().setFromObs(obs);
-        setDeveloperMode(Boolean(obs.developer_mode));
-        const bytes = Number(obs.terminal_transcript?.per_actor_bytes || 0);
-        if (Number.isFinite(bytes) && bytes > 0) {
-          setTerminalBacklogMiB(Math.max(1, Math.round(bytes / (1024 * 1024))));
-        }
-        const lines = Number(obs.terminal_ui?.scrollback_lines || 0);
-        if (Number.isFinite(lines) && lines > 0) {
-          setTerminalScrollbackLines(Math.max(1000, Math.round(lines)));
-        }
-        setPeerRuntimeVisibility(
-          normalizeRuntimeVisibilityMode(
-            obs.runtime_visibility?.peer_runtime,
-            DEFAULT_PEER_RUNTIME_VISIBILITY,
-          ),
-        );
-        setAssistantRuntimeVisibility(
-          normalizeRuntimeVisibilityMode(
-            obs.runtime_visibility?.assistant_runtime,
-            DEFAULT_ASSISTANT_RUNTIME_VISIBILITY,
-          ),
-        );
+        applyObservability(resp.result.observability);
       } else if (resp.ok) {
         await loadObservability();
       }
@@ -453,7 +464,7 @@ export function useSettingsDiagnostics(args: {
   };
 
   const handleClearLogs = async () => {
-    if (!developerMode) return;
+    if (!savedDeveloperMode) return;
     if (logComponent === "im" && !groupId) {
       setLogErr(t("developer.imLogsRequireGroup"));
       return;
@@ -524,6 +535,7 @@ export function useSettingsDiagnostics(args: {
     clearTail,
     devActors,
     developerMode,
+    savedDeveloperMode,
     setDeveloperMode,
     terminalBacklogMiB,
     setTerminalBacklogMiB,
@@ -534,6 +546,7 @@ export function useSettingsDiagnostics(args: {
     assistantRuntimeVisibility,
     setAssistantRuntimeVisibility,
     obsBusy,
+    observabilityDirty,
     handleSaveObservability,
     debugSnapshot,
     debugSnapshotErr,

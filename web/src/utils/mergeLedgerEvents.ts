@@ -52,11 +52,13 @@ export function keepLiveReceipts(
             current &&
             (current.delivery_state !== prior?.delivery_state ||
               current.delivery_reason !== prior?.delivery_reason ||
+              current.delivery_reason_code !== prior?.delivery_reason_code ||
               current.delivery_evidence !== prior?.delivery_evidence ||
               current.waiting_reason !== prior?.waiting_reason)
           ) {
             next.delivery_state = current.delivery_state;
             next.delivery_reason = current.delivery_reason;
+            next.delivery_reason_code = current.delivery_reason_code;
             next.delivery_evidence = current.delivery_evidence;
             next.waiting_reason = current.waiting_reason;
           }
@@ -120,10 +122,15 @@ export function mergeUserRequestStatus(
 ): UserReplyRequestStatus | undefined {
   if (!obligations) return incoming ?? existing;
   const user = obligations.user;
-  // Keep the closing reply with the completed obligation when a stale pending
-  // snapshot arrives. A terminal snapshot owns the outcome and its author.
-  if (incoming && user && !user.replied && !user.cancelled && existing?.reply_event_id) {
-    return { ...incoming, reply_event_id: existing.reply_event_id, reply_by: existing.reply_by };
+  // Keep the closing reply or cancel reason with the completed obligation when
+  // a stale pending snapshot arrives. A terminal snapshot owns the outcome.
+  if (incoming && user && !user.replied && !user.cancelled) {
+    if (existing?.reply_event_id) {
+      return { ...incoming, reply_event_id: existing.reply_event_id, reply_by: existing.reply_by };
+    }
+    if (existing?.cancel_reason) {
+      return { ...incoming, cancel_reason: existing.cancel_reason };
+    }
   }
   return incoming;
 }

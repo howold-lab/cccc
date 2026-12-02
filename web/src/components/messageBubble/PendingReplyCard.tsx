@@ -21,6 +21,7 @@ import type {
   ReplyState,
 } from "../../features/pendingReplies/types";
 import { MAX_REPLY_SCALARS } from "../../features/pendingReplies/types";
+import { isComposerSendKeystroke, useComposerSendKey } from "../../stores/composerSendKey";
 
 /** A controlled draft survives a virtualized message row being unmounted. */
 export function PendingReplyCard({
@@ -34,12 +35,16 @@ export function PendingReplyCard({
   showRetainedDraft,
   answeredByChet,
   answeredOption,
+  cancelReason,
+  closing,
+  closeError,
   quiet,
   draft,
   onDraftChange,
   onSubmit,
   onRetry,
   onUseComposer,
+  onCloseRequest,
 }: {
   question?: ReplyQuestion | null;
   state: ReplyState;
@@ -51,6 +56,9 @@ export function PendingReplyCard({
   showRetainedDraft?: boolean;
   answeredByChet?: boolean;
   answeredOption?: { id: string; label: string } | null;
+  cancelReason?: string;
+  closing?: boolean;
+  closeError?: string;
   /** 'Waiting for you' indicators are off: the question without their emphasis. */
   quiet?: boolean;
   draft: ReplyDraft;
@@ -58,7 +66,9 @@ export function PendingReplyCard({
   onSubmit: (answer: ReplyAnswer) => void;
   onRetry?: () => void;
   onUseComposer?: () => void;
+  onCloseRequest?: () => void;
 }) {
+  const sendKey = useComposerSendKey();
   const { t } = useTranslation("chat");
   const groupName = useId();
   const textId = useId();
@@ -133,7 +143,12 @@ export function PendingReplyCard({
   if (readOnly) return null;
 
   if (state !== "pending") {
-    const statusLabel = state === "answered" && answeredByChet ? "chetAnswered" : state;
+    const statusLabel =
+      state === "answered" && answeredByChet
+        ? "chetAnswered"
+        : state === "withdrawn" && cancelReason === "requester_removed"
+          ? "requesterRemoved"
+          : state;
     return (
       <div
         className="border-t border-[var(--glass-border-subtle)] pt-3 text-sm text-[var(--color-text-secondary)]"
@@ -172,6 +187,23 @@ export function PendingReplyCard({
           <Button type="button" variant="secondary" className="mt-2" onClick={onUseComposer}>
             {t("pendingReply.openComposer")}
           </Button>
+        )}
+        {(state === "unavailable" || state === "requesterUnknown") && onCloseRequest && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-2"
+            disabled={closing}
+            onClick={onCloseRequest}
+            data-pending-reply-close-request
+          >
+            {t(closing ? "pendingReply.closing" : "pendingReply.closeRequest")}
+          </Button>
+        )}
+        {closeError && (
+          <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--destructive)]" role="alert">
+            {closeError}
+          </p>
         )}
       </div>
     );
@@ -353,11 +385,13 @@ export function PendingReplyCard({
         )
       }
       onKeyDown={(event) => {
-        // Ctrl+Enter, or ⌘+Enter on a Mac, sends the answer as it sends a message from the
-        // composer. While an input method is composing, its Enter stays with it.
+        // The same send key as the composer: Ctrl+Enter or ⌘+Enter always sends, and a bare
+        // Enter sends when the composer preference says so. While an input method is
+        // composing, its Enter stays with it.
         const native = event.nativeEvent as KeyboardEvent & { keyCode?: number };
         if (native.isComposing || native.keyCode === 229) return;
-        if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+        if (event.key !== "Enter") return;
+        if (!isComposerSendKeystroke(sendKey, event)) return;
         event.preventDefault();
         send();
       }}

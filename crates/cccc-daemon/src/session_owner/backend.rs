@@ -476,16 +476,47 @@ impl Backend {
                 }
                 let launched = match *launch {
                     PreparedLaunch::Managed { group, actor, .. } => {
-                        local_headless::start(home, &group, &actor).map_err(io_failure)
+                        local_headless::start(home, &group, &actor).map_err(|error| {
+                            use crate::ops::codex_voice_analyst::AcpAuthenticationRequired;
+                            if let Some(reason) = AcpAuthenticationRequired::from_io(&error) {
+                                Failure::new(reason.code(), reason.guidance())
+                            } else {
+                                io_failure(error)
+                            }
+                        })
                     }
                     PreparedLaunch::Pty {
                         spec,
                         history,
                         launch,
                         ..
-                    } => cccc_runtime::start_actor_with_history(spec, history, launch)
-                        .map(|_| ())
-                        .map_err(runtime_failure),
+                    } => {
+                        let hook_launch_id = spec
+                            .env
+                            .get(cccc_core::antigravity_hook::ENV_LAUNCH_ID)
+                            .cloned();
+                        cccc_runtime::start_actor_with_history(spec, history, launch)
+                            .map(|status| {
+                                if let Some(launch_id) = hook_launch_id
+                                    && let Err(error) = cccc_core::antigravity_hook::record_launch(
+                                        home,
+                                        &status.group_id,
+                                        &status.actor_id,
+                                        &launch_id,
+                                        status.pid,
+                                        &status.started_at,
+                                    )
+                                {
+                                    tracing::warn!(
+                                        %error,
+                                        group_id = %status.group_id,
+                                        actor_id = %status.actor_id,
+                                        "failed to record Antigravity hook launch binding in session owner"
+                                    );
+                                }
+                            })
+                            .map_err(runtime_failure)
+                    }
                     PreparedLaunch::DeepSeek {
                         group,
                         actor,
@@ -628,15 +659,7 @@ impl Backend {
                     let result = deepseek_runtime::deliver_prepared(
                         home, &group, &actor, generation, event, &text, &cancelled, &started,
                     );
-                    let mut response = json!({
-                        "backend":"deepseek",
-                        "outcome":result,
-                        "started":started.load(Ordering::Acquire),
-                    });
-                    if result == deepseek_runtime::TurnDelivery::Completed {
-                        response["delivery_evidence"] = json!(DeliveryEvidence::ChannelAccepted);
-                    }
-                    Ok(response)
+                    Ok(result.owner_result(started.load(Ordering::Acquire)))
                 } else if let Some(OwnerIdentity::Managed {
                     generation: Some(generation),
                 }) = &verified_owner
@@ -736,6 +759,16 @@ impl Backend {
                         } else {
                             payload = format!("{}\n\n{payload}", context.trim_end());
                         }
+                    }
+                    if crate::ops::local_headless::held_batch(&events, chrono::Utc::now())
+                        && !crate::ops::working_state::antigravity_hook_idle_for_status(
+                            home,
+                            &group.group_id,
+                            &actor.id,
+                            &expected,
+                        )
+                    {
+                        return Ok(json!({"backend":"pty","outcome":"withheld"}));
                     }
                     let result = crate::ops::actor_delivery::submit_terminal_text_for_session(
                         &expected, &launched, &payload, &cancelled,
@@ -1154,6 +1187,7 @@ impl Backend {
             TerminalRead::Writable { attachment_id } => {
                 cccc_runtime::attachment_writable(group, id, attachment_id).map(json)
             }
+            TerminalRead::Size => cccc_runtime::terminal_size(group, id).map(json),
         };
         value.map_err(runtime_failure)
     }
@@ -1199,11 +1233,17 @@ fn snapshot(actor: &ActorRef) -> Result<ActorSnapshot, Failure> {
         actor_runtime::OwnerIdentity::DeepSeek { generation } => Some(generation.clone()),
         actor_runtime::OwnerIdentity::Pty { started_at, .. } => Some(started_at.clone()),
     });
-    let terminal = match cccc_runtime::status(group, id) {
-        Ok(status) => Some(status),
-        Err(cccc_runtime::RuntimeError::NotFound(_, _)) => None,
-        Err(error) => return Err(runtime_failure(error)),
-    };
+    let (terminal, terminal_program_status) =
+        match cccc_runtime::status_with_program_report(group, id) {
+            Ok((status, observation)) => {
+                let report =
+                    (status.running && status.launch.is_some() && observation.revision > 0)
+                        .then_some(observation);
+                (Some(status), report)
+            }
+            Err(cccc_runtime::RuntimeError::NotFound(_, _)) => (None, None),
+            Err(error) => return Err(runtime_failure(error)),
+        };
     let workspace = local_headless::registered_workspace(group, id)
         .or_else(|| deepseek_runtime::registered_workspace(group, id))
         .map(|(_, workspace)| workspace);
@@ -1217,6 +1257,7 @@ fn snapshot(actor: &ActorRef) -> Result<ActorSnapshot, Failure> {
         owner,
         terminal_launch: terminal.as_ref().and_then(|terminal| terminal.launch),
         terminal,
+        terminal_program_status,
         managed_status: local_headless::status(group, id),
         provider_exited: false,
         workspace,
@@ -1240,6 +1281,7 @@ fn unknown_snapshot(actor: &ActorRef, error: Failure) -> ActorSnapshot {
         owner: None,
         terminal: None,
         terminal_launch: None,
+        terminal_program_status: None,
         managed_status: None,
         provider_exited: false,
         workspace: None,

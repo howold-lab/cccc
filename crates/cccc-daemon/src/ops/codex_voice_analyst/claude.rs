@@ -1374,6 +1374,11 @@ impl TranscriptFollower {
         }
     }
 
+    #[cfg(test)]
+    fn set_continuity_timeout(&mut self, timeout: Duration) {
+        self.continuity = std::mem::take(&mut self.continuity).with_timeout(timeout);
+    }
+
     async fn initialize(&mut self) -> io::Result<()> {
         // A fresh Agent View job does not create linkScanPath or its transcript
         // until the first prompt. Validate an already-published path now, but
@@ -1708,6 +1713,27 @@ mod tests {
         let listener = tokio::net::UnixListener::bind(control_dir.join("control.sock"))
             .expect("control socket");
         (config_dir, listener, guard)
+    }
+
+    #[cfg(unix)]
+    async fn unconfirmed_after_logical_timeout(
+        endpoint: &control::Endpoint,
+        short: &str,
+    ) -> io::Error {
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        let error = kill_and_confirm(endpoint, short)
+            .await
+            .expect_err("unconfirmed stop must fail");
+        // Every control request here fails at once, so the paused clock moves
+        // only through the confirmation loop's own waits: this is the logical
+        // time it actually waited.
+        let waited = started.elapsed();
+        assert!(
+            waited >= STOP_TIMEOUT && waited < STOP_TIMEOUT + Duration::from_secs(1),
+            "stop confirmation must wait the full configured timeout, waited {waited:?}"
+        );
+        error
     }
 
     #[cfg(unix)]
@@ -2815,17 +2841,9 @@ mod tests {
         let _guard = ControlDirectory(control_dir); // no control.sock is bound
 
         let endpoint = control::Endpoint::resolve(&config_dir).expect("endpoint resolves");
-        let started = std::time::Instant::now();
-        let error = kill_and_confirm(&endpoint, "deadbeef")
-            .await
-            .expect_err("a missing endpoint cannot confirm job removal");
+        let error = unconfirmed_after_logical_timeout(&endpoint, "deadbeef").await;
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(error.to_string().contains("stop unconfirmed"), "{error}");
-        assert!(
-            started.elapsed() >= STOP_TIMEOUT,
-            "a missing endpoint must allow time for authoritative confirmation: {:?}",
-            started.elapsed()
-        );
     }
 
     /// A task that stays listed keeps the full timeout: a stuck Agent View
@@ -2865,11 +2883,15 @@ mod tests {
             }
         });
         let endpoint = control::Endpoint::resolve(&config_dir).expect("endpoint resolves");
+        // Real time: while a reply is in flight a paused clock can jump to the
+        // next timer, so logical time would not measure this loop.
+        let started = std::time::Instant::now();
         let error = kill_and_confirm(&endpoint, "deadbeef")
             .await
             .expect_err("a stuck task still fails the stop");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(error.to_string().contains("stop unconfirmed"), "{error}");
+        assert!(started.elapsed() >= STOP_TIMEOUT, "{:?}", started.elapsed());
         server.abort();
     }
 
@@ -2883,13 +2905,9 @@ mod tests {
         // The socket file outlives its listener, so connecting is refused.
         drop(listener);
         let endpoint = control::Endpoint::resolve(&config_dir).expect("endpoint resolves");
-        let started = std::time::Instant::now();
-        let error = kill_and_confirm(&endpoint, "deadbeef")
-            .await
-            .expect_err("a stale socket cannot confirm job removal");
+        let error = unconfirmed_after_logical_timeout(&endpoint, "deadbeef").await;
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(error.to_string().contains("stop unconfirmed"), "{error}");
-        assert!(started.elapsed() >= STOP_TIMEOUT, "{:?}", started.elapsed());
         let socket = _guard.0.join("control.sock");
         assert!(socket.exists(), "unconfirmed stop preserves the socket");
         drop(_guard);
@@ -2922,14 +2940,11 @@ mod tests {
             })
         };
         let endpoint = control::Endpoint::resolve(&config_dir).expect("endpoint resolves");
-        let started = std::time::Instant::now();
-        let stopped = kill_and_confirm(&endpoint, "deadbeef").await;
+        let error = unconfirmed_after_logical_timeout(&endpoint, "deadbeef").await;
         alternating.store(false, Ordering::Release);
         alternate.await.expect("alternating endpoint");
-        let error = stopped.expect_err("endpoint absence cannot confirm job removal");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(error.to_string().contains("stop unconfirmed"), "{error}");
-        assert!(started.elapsed() >= STOP_TIMEOUT, "{:?}", started.elapsed());
     }
 }
 

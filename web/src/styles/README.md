@@ -1,4 +1,4 @@
-# LCD style hooks
+# Interface style hooks
 
 > **Codex look.** The palette, type and corner tokens in `lcd.css` now give a Codex-style
 > look (white surface, grey sidebar, system sans, blue accent, rounded corners), and
@@ -7,18 +7,14 @@
 > a bubble for your messages and a floating composer. The hooks below still apply; where
 > a rule in `codex.css` restyles one, edit it there.
 
-LCD is the Web UI's only look. Components still carry the classes of the former classic
-look (comments in this folder call them "classic") and gain `data-*` hooks; the LCD rules
-in this folder read the hooks. When you edit a component, you may drop classic palette
-classes that its hooks already override.
+Pixel (`lcd`) is the only interface style and uses the LCD rules in this folder. Shared
+components carry `data-*` hooks for it; check light and dark when changing a shared surface.
 
 ## Scope
 
-- `index.html` sets `data-ui-style="lcd"` on `<html>` and `data-lcd-scope` on `<body>`, so
-  the whole page and every layer portalled into the body are in scope from the first
-  paint. Rules start with `:root[data-ui-style="lcd"]`, and rules that restyle shared
-  components add `[data-lcd-scope]`; follow that form in new rules so their specificity
-  matches. The prefix no longer limits where a rule applies.
+- `index.html` sets `data-ui-style="lcd"` on `<html>` and `data-lcd-scope` on `<body>`.
+  Pixel rules start with `:root[data-ui-style="lcd"]`, which also covers content portalled
+  into the body.
 - Every colour should resolve to an `--lcd-*` token. A Tailwind palette class
   (`text-rose-600`, `bg-black/5`) needs a hook below; do not add an LCD rule keyed on the
   palette class.
@@ -29,7 +25,8 @@ classes that its hooks already override.
 | ----------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `data-status-tone`      | `error`, `warning`, `info`, `ok`, `neutral`, `muted`   | Notices, status text, pills and buttons that report a state. `neutral` is for states that are neither good nor bad news ("optional", "hidden"); it looks like `ok`, as success has no colour of its own. `muted` only dims text. |
 | `data-status-dot`       | `active`, `attention`, `failed`, `inactive`, `neutral` | Small status marks. `attention` is something in progress or waiting; `neutral` is worth a glance but neither working nor waiting on the user.                                                                                    |
-| `data-pending-state`    | presence                                               | A count or tag of things waiting on the user: the one filled "waiting on you" tag. Plain unread counts are not this.                                                                                                             |
+| `data-status-label`     | presence                                               | Status in words, such as a task's state: no frame, fill or inline padding, in dim text. A state that needs attention puts an `attention` or `failed` dot before the words. A role (`data-role-badge`) reads the same.            |
+| `data-pending-state`    | presence                                               | A count or tag of things waiting on the user: the one filled "waiting on you" tag. Plain unread counts are not this. Pair with `data-pending-tone="chet"\|"unknown"` when unattended mode keeps the badge subdued.               |
 | `destructive-key` class | from `Button variant="destructive"`                    | Actions that delete or discard.                                                                                                                                                                                                  |
 
 ## Controls
@@ -44,15 +41,21 @@ classes that its hooks already override.
 - Recipient chips are independent `aria-pressed` toggles, so they do not share edges.
   Selected chips in `data-composer-recipient-row` and `data-relay-recipient-row` use the
   same reversed treatment in `lcdComposer.css`.
-- Switches: a container of `aria-pressed` buttons (or `role="radio"` items) whose keys
-  share edges, the current one reversed. Add a new switch's selector to the shared lists
-  in `lcdModal.css` (`data-settings-scope-switch`, `data-segmented-choice`,
-  `data-search-kind`, `data-voice-pane-switch`, `data-workspace-mode-switch`,
-  `data-connect-mode-switch`, `data-browser-view-switch`, `data-voice-panel-views`,
-  `data-voice-document-views`, `data-presentation-snapshot-tabs`,
-  `data-presentation-preview-mode`, `data-presentation-slot-switch`, and
-  `data-web-model-delivery`, whose keys are the visible spans of radio labels); do not
-  write another rule set. The hook goes on the element whose children are the keys.
+- Choose by what the control does:
+  - Swaps the content below it, on its own row or in a panel header: secondary
+    navigation. Use `UnderlineTabs` (`components/ui/underline-tabs.tsx`), which underlines
+    the current tab.
+  - Sets one setting: `SegmentedChoice` with `kind="value"` (`data-value-choice`), drawn
+    as separate radio-mark keys, the same look as the run type and role choices
+    (`data-mode-choice`).
+  - A compact switch or filter in a toolbar or menu: a container of `aria-pressed`
+    buttons (or `role="radio"` items) whose keys share edges, the current one reversed.
+    `SegmentedChoice` does this by default (`kind="switch"`, `data-segmented-choice`).
+    Add a new switch's selector to the shared lists in `lcdModal.css`
+    (`data-settings-scope-switch`, `data-segmented-choice`, `data-browser-view-switch`,
+    `data-presentation-preview-mode`, `data-presentation-slot-switch`, and
+    `data-web-model-delivery`, whose keys are the visible spans of radio labels); do not
+    write another rule set. The hook goes on the element whose children are the keys.
 - Menus: `data-group-menu` or `data-lcd-menu` on the menu surface, portalled or not.
   Its items (`menuitem*` and `option` elements, or plain buttons) are ink throughout and
   reversed under the pointer, keyboard focus or a list's `aria-selected`; a current item

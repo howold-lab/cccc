@@ -227,6 +227,7 @@ export type UserReplyRequestStatus = {
   reply_event_id?: string;
   reply_by?: "user" | "svc:chet";
   reply_route?: "composer";
+  cancel_reason?: string;
 };
 
 export type ChatMessageData = {
@@ -239,6 +240,7 @@ export type ChatMessageData = {
   sender_title?: string;
   sender_runtime?: string;
   sender_avatar_path?: string;
+  sender_avatar_badge?: ActorAvatarBadge | null;
   source_platform?: string;
   source_user_id?: string;
   source_user_name?: string;
@@ -285,6 +287,8 @@ export type ObligationStatus = {
   cancelled: boolean;
   delivery_state: "" | "claimed" | "accepted" | "failed" | "ambiguous" | string;
   delivery_reason?: string;
+  /** Daemon-defined cause of a failed or uncertain delivery (CCCS §6.5). */
+  delivery_reason_code?: string;
   delivery_evidence?: DeliveryEvidence | string;
   waiting_reason?: DeliveryWaitingReason | string;
 };
@@ -350,9 +354,30 @@ export type WebModelDeliveryStatusPayload = {
 
 export type RuntimeMode = "default" | "acp";
 
+export type ActorAvatarBadgeColor =
+  | "slate"
+  | "rust"
+  | "amber"
+  | "olive"
+  | "teal"
+  | "cobalt"
+  | "plum"
+  | "rose";
+
+export type ActorAvatarBadge = { text: string; color: ActorAvatarBadgeColor };
+
+export type TerminalProgramStatus = {
+  session_started_at: string;
+  revision: number;
+  state: "idle" | "working" | "done" | "blocked" | "error" | null;
+  waiting_for: "permission" | "question" | "auth" | null;
+};
+
 export type Actor = {
   /** User-owned native runtime; CCCC manages collaboration access only. */
   external_session_id?: string;
+  /** Read-only provenance classification for externally owned native Actors. */
+  external_session_kind?: "local" | "device";
   id: string;
   generation?: string;
   created_at?: string;
@@ -361,13 +386,17 @@ export type Actor = {
   title?: string;
   model_label?: string;
   avatar_asset_path?: string;
+  avatar_badge?: ActorAvatarBadge | null;
   avatar_url?: string | null;
   has_custom_avatar?: boolean;
   enabled?: boolean;
   running?: boolean; // Actual process running status
+  /** The configured runtime or a retained running session uses a retired runtime. */
+  runtime_retired?: true;
   idle_seconds?: number | null; // Legacy idle duration, independent of terminal output activity.
   effective_working_state?: "stopped" | "idle" | "working" | "waiting" | "stuck" | string;
   effective_working_reason?: string;
+  terminal_program_status?: TerminalProgramStatus;
   effective_working_updated_at?: string | null;
   effective_active_task_id?: string | null;
   /** Set when the daemon could not observe this agent ("unknown" working state, no `running`). */
@@ -392,13 +421,13 @@ export type Actor = {
   /** The member's terminal is waiting for the user before managed runtime admission: Claude's
    *  confirmation or Hermes's first setup. */
   runtime_confirmation_required?: boolean;
-  /** That confirmation or setup ended before admission, or an ordinary terminal closed before
-   *  its startup input: automatic retries are paused in the current daemon process, and an
-   *  explicit retry can clear it. Absent when the daemon cannot observe it. */
+  /** Startup requires a user action, such as signing in to Qoder. Automated retries wait
+   *  for an explicit retry. Absent when the daemon cannot observe it. */
   runtime_confirmation_paused?: boolean;
+  runtime_confirmation_pause_reason?: string | null;
   /** An ordinary terminal's first automatic input waits for its chat input region; present
    *  only while it waits. `generation` names that terminal process for an explicit release. */
-  runtime_startup_input?: { generation: string } | null;
+  runtime_startup_input?: { generation: string; manual_release?: boolean } | null;
   submit?: "enter" | "newline" | "none";
   profile_id?: string;
   profile_scope?: "global" | "user";
@@ -1487,17 +1516,6 @@ export type GroupSpaceArtifact = {
 
 export type GroupSpaceQueueSummary = { pending: number; running: number; failed: number };
 
-export type GroupSpaceMemorySyncSummary = {
-  lane: "memory" | string;
-  manifest_path: string;
-  last_scan_at?: string | null;
-  last_success_at?: string | null;
-  pending_files: number;
-  running_files: number;
-  failed_files: number;
-  blocked_files: number;
-};
-
 export type GroupSpaceJobError = { code?: string; message?: string };
 
 export type GroupSpaceJob = {
@@ -1524,46 +1542,6 @@ export type GroupSpaceStatus = {
   provider: GroupSpaceProviderState;
   bindings: Record<string, GroupSpaceBinding>;
   queue_summary: Record<string, GroupSpaceQueueSummary>;
-  sync?: GroupSpaceSyncState;
-  memory_sync?: GroupSpaceMemorySyncSummary;
-  sync_result?: GroupSpaceSyncResult | Record<string, unknown>;
-};
-
-export type GroupSpaceSyncState = {
-  available?: boolean;
-  reason?: string;
-  space_root?: string;
-  group_id?: string;
-  provider?: string;
-  remote_space_id?: string;
-  last_run_at?: string;
-  converged?: boolean;
-  unsynced_count?: number;
-  uploaded?: number;
-  updated?: number;
-  deleted?: number;
-  reused?: number;
-  last_error?: string;
-  last_fingerprint?: Record<string, unknown>;
-  errors?: Array<Record<string, unknown>>;
-};
-
-export type GroupSpaceSyncResult = {
-  ok?: boolean;
-  group_id?: string;
-  provider?: string;
-  remote_space_id?: string;
-  space_root?: string;
-  skipped?: boolean;
-  reason?: string;
-  converged?: boolean;
-  unsynced_count?: number;
-  local_files?: number;
-  uploaded?: number;
-  updated?: number;
-  deleted?: number;
-  reused?: number;
-  errors?: Array<Record<string, unknown>>;
 };
 
 export type AutomationRuleTriggerInterval = {
@@ -1653,14 +1631,11 @@ export type IMPlatform =
   | "wecom"
   | "weixin";
 
+/** The saved IM configuration as the server returns it: literal credentials stay on the server. */
 export type IMConfig = {
   platform?: IMPlatform;
-  // Legacy single token field (backward compat)
+  // Legacy single token env field
   token_env?: string;
-  token?: string;
-  // Canonical token fields
-  bot_token?: string;
-  app_token?: string;
   // Token env fields (Slack/Telegram/Discord/Mattermost)
   bot_token_env?: string;
   app_token_env?: string;
@@ -1669,20 +1644,21 @@ export type IMConfig = {
   feishu_domain?: string;
   feishu_app_id?: string;
   feishu_app_id_env?: string;
-  feishu_app_secret?: string;
   feishu_app_secret_env?: string;
   // DingTalk fields
   dingtalk_app_key?: string;
   dingtalk_app_key_env?: string;
-  dingtalk_app_secret?: string;
   dingtalk_app_secret_env?: string;
   dingtalk_robot_code?: string;
   dingtalk_robot_code_env?: string;
   // WeCom fields
   wecom_bot_id?: string;
-  wecom_secret?: string;
+  wecom_bot_id_env?: string;
+  wecom_secret_env?: string;
   // Weixin fields
   weixin_account_id?: string;
+  /** Credential fields saved as literal values, e.g. "bot_token"; their values are never returned. */
+  saved_secrets?: string[];
 };
 
 export type IMStatus = {
@@ -1695,6 +1671,8 @@ export type IMStatus = {
   last_error?: string | null;
   pid?: number | null;
   subscribers: number;
+  /** False when bridge settings may be changed only in CCCC, not by chat commands. */
+  allow_chat_management?: boolean;
 };
 
 export type WeixinLoginStatus = {
@@ -1733,7 +1711,6 @@ export const SUPPORTED_RUNTIMES = [
   "codex",
   "deepseek",
   "copilot",
-  "cursor",
   "devin",
   "kiro",
   "kilo",
@@ -1746,6 +1723,8 @@ export const SUPPORTED_RUNTIMES = [
   "kimi",
   "opencode",
   "pi",
+  "qoder",
+  "vibe",
   "web_model",
   "chatgpt_dots",
   "grok_web_model",
@@ -1753,6 +1732,13 @@ export const SUPPORTED_RUNTIMES = [
 ] as const;
 
 export type SupportedRuntime = (typeof SUPPORTED_RUNTIMES)[number];
+
+/** Runtimes CCCC no longer launches; saved members and settings keep the value for display. */
+export const RETIRED_RUNTIMES = ["cursor"] as const;
+
+export function isRetiredRuntime(runtime: string | null | undefined): boolean {
+  return (RETIRED_RUNTIMES as readonly string[]).includes(runtime || "");
+}
 
 export function isWebModelRuntime(runtime: string | undefined): boolean {
   return (
@@ -1775,10 +1761,7 @@ export const RUNTIME_INFO: Record<string, { label: string; desc: string }> = {
     desc: "Experimental ACP runtime. Install with cccc setup --runtime deepseek.",
   },
   copilot: { label: "GitHub Copilot CLI", desc: "Uses Copilot's native terminal with CCCC MCP" },
-  cursor: {
-    label: "Cursor CLI",
-    desc: "Uses an idempotent MCP setup prompt in Cursor's native terminal",
-  },
+  cursor: { label: "Cursor CLI", desc: "Retired: merged into Grok Build" },
   devin: { label: "Devin CLI", desc: "Uses Devin's native terminal with CCCC MCP" },
   kiro: { label: "Kiro CLI", desc: "Uses Kiro's native terminal with CCCC MCP" },
   kilo: { label: "Kilo Code CLI", desc: "Managed delivery in the same native Kilo TUI" },
@@ -1792,6 +1775,8 @@ export const RUNTIME_INFO: Record<string, { label: string; desc: string }> = {
   kimi: { label: "Kimi Code", desc: "" },
   opencode: { label: "OpenCode", desc: "Managed delivery in the same native OpenCode TUI" },
   pi: { label: "Pi", desc: "" },
+  qoder: { label: "Qoder CLI", desc: "" },
+  vibe: { label: "Mistral Vibe", desc: "" },
   web_model: {
     label: "ChatGPT Web Model",
     desc: "ChatGPT browser delivery + remote MCP connector",
@@ -1826,6 +1811,10 @@ export function getActorAccentIndex(actorId?: string): number {
   return id ? _fnv1a32(id) % ACTOR_ACCENT_COUNT : 0;
 }
 
+/**
+ * Whether the runtime has an ACP mode besides its default surface. A retired runtime keeps
+ * its entry so a saved member's mode reads back unchanged; isRetiredRuntime gates new use.
+ */
 export function supportsAcpMode(runtime?: string | null): boolean {
   return [
     "antigravity",
@@ -1837,16 +1826,34 @@ export function supportsAcpMode(runtime?: string | null): boolean {
     "kiro",
     "hermes",
     "droid",
+    "qoder",
+    "vibe",
   ].includes(runtime || "");
 }
 
+export type SessionSourceKind = "local" | "device";
+
 export interface LocalSessionSource {
   source_id: string;
+  source_kind?: SessionSourceKind;
   runtime: "codex" | "claude" | "pi" | "opencode";
-  native_session_id: string;
+  native_session_id?: string;
   cwd: string;
   title: string;
   origin?: string | null;
+  node_id?: string;
+  node_name?: string;
+  connected: boolean;
+}
+
+export interface DeviceSessionSource {
+  source_id: string;
+  source_kind: "device";
+  runtime: LocalSessionSource["runtime"];
+  node_id: string;
+  node_name: string;
+  title: string;
+  cwd: string;
   connected: boolean;
 }
 

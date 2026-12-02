@@ -55,7 +55,7 @@ impl RuntimeMode {
     pub fn validate(self, runtime: ActorRuntime) -> Result<(), &'static str> {
         if self == Self::Acp && !runtime.supports_acp_mode() {
             return Err(
-                "runtime_mode=acp requires Antigravity, Auggie, Copilot, Devin, Cursor, Kimi Code, Kiro, Hermes or Droid",
+                "runtime_mode=acp requires Antigravity, Auggie, Copilot, Devin, Kimi Code, Kiro, Hermes, Droid, Qoder CLI or Mistral Vibe",
             );
         }
         Ok(())
@@ -84,6 +84,8 @@ pub enum ActorRuntime {
     Kimi,
     Opencode,
     Pi,
+    Qoder,
+    Vibe,
     WebModel,
     ChatgptDots,
     GrokWebModel,
@@ -91,6 +93,20 @@ pub enum ActorRuntime {
 }
 
 impl ActorRuntime {
+    /// Retired runtimes remain readable in stored configuration and history.
+    #[must_use]
+    pub const fn is_retired(self) -> bool {
+        matches!(self, Self::Cursor)
+    }
+
+    pub fn require_active(self) -> Result<(), RetiredRuntime> {
+        if self.is_retired() {
+            Err(RetiredRuntime(self))
+        } else {
+            Ok(())
+        }
+    }
+
     /// The wire name: the same string serde uses for this runtime.
     #[must_use]
     pub const fn wire_name(self) -> &'static str {
@@ -113,6 +129,8 @@ impl ActorRuntime {
             Self::Kimi => "kimi",
             Self::Opencode => "opencode",
             Self::Pi => "pi",
+            Self::Qoder => "qoder",
+            Self::Vibe => "vibe",
             Self::WebModel => "web_model",
             Self::ChatgptDots => "chatgpt_dots",
             Self::GrokWebModel => "grok_web_model",
@@ -122,6 +140,7 @@ impl ActorRuntime {
 
     #[must_use]
     pub const fn supports_acp_mode(self) -> bool {
+        // Keep the runner and mode of previously saved ACP Actors readable.
         matches!(
             self,
             Self::Antigravity
@@ -133,6 +152,8 @@ impl ActorRuntime {
                 | Self::Kiro
                 | Self::Hermes
                 | Self::Droid
+                | Self::Qoder
+                | Self::Vibe
         )
     }
 
@@ -209,6 +230,39 @@ impl ActorRuntime {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetiredRuntime(ActorRuntime);
+
+impl RetiredRuntime {
+    pub const CODE: &str = "runtime_retired";
+
+    pub const fn runtime(self) -> ActorRuntime {
+        self.0
+    }
+
+    pub fn from_io(error: &std::io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
+    }
+}
+
+impl std::fmt::Display for RetiredRuntime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "The {} runtime has been retired. Choose another runtime in Settings.",
+            self.0.wire_name()
+        )
+    }
+}
+
+impl std::error::Error for RetiredRuntime {}
+
+impl From<RetiredRuntime> for std::io::Error {
+    fn from(error: RetiredRuntime) -> Self {
+        Self::new(std::io::ErrorKind::InvalidInput, error)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupState {
@@ -261,6 +315,10 @@ pub struct Actor {
     pub internal_kind: Option<String>,
     #[serde(default)]
     pub avatar_asset_path: String,
+    /// Initials on a palette colour, shown instead of the runtime icon. Never set together with
+    /// `avatar_asset_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_badge: Option<ActorAvatarBadge>,
     #[serde(default)]
     pub profile_id: String,
     #[serde(default = "global_scope")]
@@ -277,6 +335,18 @@ pub struct Actor {
     #[serde(default)]
     pub updated_at: String,
 }
+
+/// One or two characters on one of the palette colours (`ACTOR_AVATAR_COLORS`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActorAvatarBadge {
+    pub text: String,
+    pub color: String,
+}
+
+/// The palette an avatar badge may use; the Web defines each colour for light and dark.
+pub const ACTOR_AVATAR_COLORS: &[&str] = &[
+    "slate", "rust", "amber", "olive", "teal", "cobalt", "plum", "rose",
+];
 
 impl Actor {
     #[must_use]
@@ -302,6 +372,7 @@ impl Actor {
             external_session_id: String::new(),
             internal_kind: None,
             avatar_asset_path: String::new(),
+            avatar_badge: None,
             profile_id: String::new(),
             profile_scope: global_scope(),
             profile_owner: String::new(),
@@ -363,7 +434,7 @@ mod tests {
         assert!(ActorRuntime::WebModel.is_browser_web_model());
     }
 
-    const ALL_RUNTIMES: [ActorRuntime; 22] = [
+    const ALL_RUNTIMES: [ActorRuntime; 24] = [
         ActorRuntime::Amp,
         ActorRuntime::Antigravity,
         ActorRuntime::Auggie,
@@ -382,6 +453,8 @@ mod tests {
         ActorRuntime::Kimi,
         ActorRuntime::Opencode,
         ActorRuntime::Pi,
+        ActorRuntime::Qoder,
+        ActorRuntime::Vibe,
         ActorRuntime::WebModel,
         ActorRuntime::ChatgptDots,
         ActorRuntime::GrokWebModel,
@@ -499,6 +572,8 @@ mod tests {
             ActorRuntime::Copilot,
             ActorRuntime::Devin,
             ActorRuntime::Cursor,
+            ActorRuntime::Qoder,
+            ActorRuntime::Vibe,
         ] {
             assert_eq!(runtime.runner_for(RuntimeMode::Default), RunnerKind::Pty);
             assert_eq!(

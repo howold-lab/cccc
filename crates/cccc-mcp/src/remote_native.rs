@@ -1,5 +1,10 @@
 //! Native source routing is explicit and never falls back across machines.
 use super::*;
+use cccc_contracts::{
+    local_session::LocalSessionRuntime,
+    session_node::{LEGACY_DEVICE_SESSION_RUNTIMES, supports_device_runtime},
+};
+use cccc_core::local_sessions::NativeHost;
 
 pub(super) async fn route(
     home: &HomeLayout,
@@ -8,18 +13,29 @@ pub(super) async fn route(
     name: &str,
     args: &Map<String, Value>,
 ) -> std::result::Result<Option<Value>, ToolCallError> {
-    let Some(saved) =
-        cccc_core::session_nodes::saved_client(home).map_err(|error| error.to_string())?
-    else {
+    let group_id = args
+        .get("group_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if hub.is_none()
+        && (group_id.is_empty() || !LEGACY_DEVICE_SESSION_RUNTIMES.contains(&source.runtime))
+    {
+        return Ok(None);
+    }
+    let Some(saved) = cccc_core::session_nodes::saved_client(home).map_err(|error| {
+        ToolCallError::new(
+            "session_node_connector_state_unreadable",
+            format!(
+                "{error}. Check its permissions or restore the saved device connector state before retrying"
+            ),
+            Map::new(),
+        )
+    })? else {
         if hub.is_some() {
             return Err("This native host has no remote-session connector".into());
         }
         return Ok(None);
     };
-    let group_id = args
-        .get("group_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
     let remote = saved
         .memberships
         .iter()
@@ -66,18 +82,32 @@ pub(super) async fn route(
         .ok_or_else(|| "Remote-session tool returned no result".into())
 }
 
-pub(super) fn append_memberships(home: &HomeLayout, source_id: Option<&str>, result: &mut Value) {
+pub(super) fn append_memberships(
+    home: &HomeLayout,
+    source_id: Option<&str>,
+    opencode_server: Option<&NativeHost>,
+    result: &mut Value,
+) {
     let Some(source_id) = source_id else {
         return;
     };
     let Ok(source) = cccc_core::local_sessions::read(home, source_id) else {
         return;
     };
-    if !source.host_alive() {
+    if !supports_device_runtime(source.runtime)
+        || !source.host_alive()
+        || (source.runtime == LocalSessionRuntime::Opencode
+            && source.opencode_server.as_ref() != opencode_server)
+    {
         return;
     }
-    let Ok(Some(client)) = cccc_core::session_nodes::saved_client(home) else {
-        return;
+    let client = match cccc_core::session_nodes::saved_client(home) {
+        Ok(Some(client)) => client,
+        Ok(None) => return,
+        Err(error) => {
+            cccc_runtime::diagnostic(format_args!("Device memberships unavailable: {error}"));
+            return;
+        }
     };
     let online = client.owner.alive() && client.connected;
     if let Some(memberships) = result
@@ -113,9 +143,19 @@ pub(super) fn authorize(
     }
     cccc_core::local_sessions::validate_binding(home, binding)
         .map_err(|_| "Remote membership is no longer valid")?;
-    // Deliberately narrower than CORE_TOOL_NAMES (which also exposes files,
-    // Connect and capability dispatch). Admission here never replaces the
-    // daemon's parameter-specific Actor/Group/message authorization.
+    remote_request_allowed(name, args)
+}
+
+/// What a session on another computer may ask of this instance: collaboration
+/// in the one Group it was admitted to, as text. Deliberately narrower than
+/// CORE_TOOL_NAMES (which also exposes files, Connect and capability dispatch),
+/// and never a replacement for the daemon's own Actor/Group/message checks.
+fn remote_request_allowed(
+    name: &str,
+    args: &Map<String, Value>,
+) -> std::result::Result<(), ToolCallError> {
+    // No workspace file tools: the backlog tool reads and writes files in the
+    // Group's workspace on this computer.
     const COLLABORATION: &[&str] = &[
         "cccc_bootstrap",
         "cccc_help",
@@ -125,26 +165,40 @@ pub(super) fn authorize(
         "cccc_reply_request_cancel",
         "cccc_message_history",
         "cccc_inbox_read",
-        "cccc_inbox_mark_read",
         "cccc_context_get",
         "cccc_context_sync",
         "cccc_coordination",
         "cccc_agent_state",
         "cccc_task",
-        "cccc_backlog",
         "cccc_actor_notes",
-        "cccc_todo",
         "cccc_session",
     ];
+    // Arguments that would send outside the bound Group or carry files from
+    // this computer. The binding fixes the source Group, not the destination.
+    const OUT_OF_SCOPE: &[&str] = &[
+        "dst_group_id",
+        "dst_instance_id",
+        "attachments",
+        "path",
+        "paths",
+        "refs",
+    ];
     if !COLLABORATION.contains(&name) {
-        return Err("This LAN connector exposes CCCC collaboration tools only. Use the original native application's tools for files, commands and approvals on the remote machine".into());
+        return Err("A session on another computer gets CCCC collaboration tools only. Use the original native application's tools for files, commands and approvals on that computer".into());
     }
-    if args
-        .get("refs")
-        .and_then(Value::as_array)
-        .is_some_and(|refs| !refs.is_empty())
-    {
-        return Err("File references are not transferred by the LAN session connector; send text or use the existing file transfer connection".into());
+    if let Some(key) = OUT_OF_SCOPE.iter().find(|key| {
+        args.get(**key).is_some_and(|value| match value {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(fields) => !fields.is_empty(),
+            _ => true,
+        })
+    }) {
+        return Err(format!(
+            "A session on another computer sends text within the Group it was added to; `{key}` is not accepted"
+        )
+        .into());
     }
     Ok(())
 }
@@ -175,4 +229,200 @@ pub(super) async fn session(
     Ok(router::tool_result(Value::Object(
         router::daemon(client, op, args).await?,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cccc_core::local_sessions::NativeSession;
+
+    fn fixture_source(home: &HomeLayout) -> NativeSession {
+        NativeSession {
+            source_id: "codex:thread".into(),
+            runtime: LocalSessionRuntime::Codex,
+            native_session_id: "thread".into(),
+            host: NativeHost::capture(std::process::id()).expect("fixture host"),
+            cwd: home.root().to_string_lossy().into_owned(),
+            title: "Local fixture".into(),
+            origin: None,
+            revision: "fixture".into(),
+            context_epoch: 0,
+            codex_home: None,
+            codex_can_receive: false,
+            codex_program: None,
+            claude_config_dir: None,
+            pi_agent_dir: None,
+            opencode_config_dir: None,
+            opencode_server: None,
+            retired: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_connector_preserves_only_routes_known_to_be_local() {
+        let temp = tempfile::tempdir().expect("isolated home");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        home.initialize().expect("initialize");
+        let path = home.root().join("state/session_nodes/client.json");
+        std::fs::create_dir_all(path.parent().expect("connector directory")).expect("directory");
+        std::fs::write(&path, "{").expect("unreadable connector");
+
+        let mut source = fixture_source(&home);
+        let group = json!({"group_id":"g_fixture"});
+        let arguments = group.as_object().expect("Group arguments");
+        for runtime in [LocalSessionRuntime::Pi, LocalSessionRuntime::Opencode] {
+            source.runtime = runtime;
+            assert!(
+                route(&home, &source, None, "cccc_message_history", arguments)
+                    .await
+                    .expect("implicit Group routing remains local")
+                    .is_none()
+            );
+            let error = route(
+                &home,
+                &source,
+                Some("remote-hub"),
+                "cccc_message_history",
+                arguments,
+            )
+            .await
+            .expect_err("explicit remote routing requires a readable connector");
+            assert_eq!(
+                error.error_value()["code"],
+                "session_node_connector_state_unreadable"
+            );
+        }
+        for runtime in [LocalSessionRuntime::Codex, LocalSessionRuntime::Claude] {
+            source.runtime = runtime;
+            assert!(
+                route(&home, &source, None, "cccc_session", &Map::new())
+                    .await
+                    .expect("local action without a Group")
+                    .is_none()
+            );
+            for hub in [None, Some("remote-hub")] {
+                let error = route(&home, &source, hub, "cccc_message_history", arguments)
+                    .await
+                    .expect_err("cannot determine the target machine");
+                let error = error.error_value();
+                assert_eq!(error["code"], "session_node_connector_state_unreadable");
+                assert!(
+                    error["message"]
+                        .as_str()
+                        .expect("message")
+                        .contains("state/session_nodes/client.json")
+                );
+            }
+        }
+        source.runtime = LocalSessionRuntime::Codex;
+        let source = cccc_core::local_sessions::write(&home, source).expect("local registration");
+        let mut listing = json!({"self_memberships":[{"group_id":"g_local"}]});
+        let before = listing.clone();
+        append_memberships(&home, Some(&source.source_id), None, &mut listing);
+        assert_eq!(
+            listing, before,
+            "unreadable connector retains local memberships"
+        );
+    }
+
+    #[test]
+    fn remote_sessions_send_text_only_within_their_group() {
+        let args = |value: Value| value.as_object().expect("arguments").clone();
+        let text = args(json!({"group_id":"g_bound","text":"hello","to":["foreman"]}));
+        remote_request_allowed("cccc_message_send", &text).expect("text in the bound Group");
+        remote_request_allowed("cccc_message_reply", &text).expect("reply in the bound Group");
+        // Empty values are what a model sends for unused fields.
+        let empty = args(json!({
+            "text":"hello","dst_group_id":"","dst_instance_id":null,
+            "attachments":[],"refs":[],"path":"  "
+        }));
+        remote_request_allowed("cccc_message_send", &empty).expect("empty fields");
+
+        for (key, value) in [
+            ("dst_group_id", json!("g_other")),
+            ("dst_instance_id", json!("i_peer")),
+            ("attachments", json!([{"path":"state/blobs/a.txt"}])),
+            ("path", json!(".env")),
+            ("paths", json!(["src/main.rs"])),
+            ("refs", json!([{"kind":"file","path":"README.md"}])),
+        ] {
+            let mut request = text.clone();
+            request.insert(key.into(), value);
+            for tool in ["cccc_message_send", "cccc_message_reply", "cccc_session"] {
+                let error = remote_request_allowed(tool, &request)
+                    .expect_err("outside the bound Group or a local file");
+                assert!(
+                    error.error_value()["message"]
+                        .as_str()
+                        .expect("message")
+                        .contains(key),
+                    "{tool} {key}"
+                );
+            }
+        }
+        for tool in ["cccc_backlog", "cccc_file_send", "cccc_todo"] {
+            remote_request_allowed(tool, &text).expect_err("not a remote collaboration tool");
+        }
+    }
+
+    #[test]
+    fn opencode_remote_memberships_require_its_registered_backend() {
+        use cccc_contracts::session_node::{SessionNodeEndpoint, SessionNodeMembership};
+        use cccc_core::session_nodes::{self, ClientDescriptor};
+
+        let temp = tempfile::tempdir().expect("isolated home");
+        let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
+        home.initialize().expect("initialize");
+        let mut source = fixture_source(&home);
+        source.runtime = LocalSessionRuntime::Opencode;
+        source.native_session_id = "ses_fixture".into();
+        source.source_id = source.runtime.source_id(&source.native_session_id);
+        source.opencode_server = Some(source.host.clone());
+        let source = cccc_core::local_sessions::write(&home, source).expect("native registration");
+        let client = ClientDescriptor {
+            endpoint: SessionNodeEndpoint {
+                endpoint_id: "hub".into(),
+                addresses: vec![],
+                relay_url: None,
+            },
+            node_id: "node".into(),
+            grant_id: "grant".into(),
+            secret: "fixture-secret".into(),
+            owner: source.host.clone(),
+            address: "127.0.0.1:1".parse().expect("loopback"),
+            connected: true,
+            memberships: vec![SessionNodeMembership {
+                hub_id: "hub".into(),
+                source_id: source.source_id.clone(),
+                source_revision: source.revision,
+                group_id: "g_device".into(),
+                group_title: "Device Group".into(),
+                actor_id: "member".into(),
+                actor_generation: "generation".into(),
+                role: "peer".into(),
+                scope_key: String::new(),
+                enabled: true,
+            }],
+        };
+        session_nodes::set_client(&home, &client).expect("connector state");
+        let mut listing = json!({"self_memberships":[{"group_id":"g_local"}]});
+        let local = listing.clone();
+        let other_backend = NativeHost {
+            started: "another-start".into(),
+            ..source.host.clone()
+        };
+        for backend in [None, Some(&other_backend)] {
+            append_memberships(&home, Some(&source.source_id), backend, &mut listing);
+            assert_eq!(listing, local);
+        }
+        append_memberships(
+            &home,
+            Some(&source.source_id),
+            source.opencode_server.as_ref(),
+            &mut listing,
+        );
+        assert_eq!(listing["self_memberships"][0]["group_id"], "g_local");
+        assert_eq!(listing["self_memberships"][1]["group_id"], "g_device");
+        assert_eq!(listing["self_memberships"][1]["hub_id"], "hub");
+    }
 }

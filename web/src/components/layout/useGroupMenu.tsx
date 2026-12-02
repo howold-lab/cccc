@@ -14,7 +14,12 @@ import {
 import { GroupMenuAction } from "./GroupMenuAction";
 
 export type GroupMenuActionItem = {
+  /** Also identifies the item, so it should not change while the menu is open. */
   label: string;
+  /** Shown after the label, such as a count that may change while the menu is open. */
+  detail?: string;
+  /** Accessible name when it should say more than the visible text. */
+  ariaLabel?: string;
   onClick: () => void;
   icon?: ReactNode;
   disabled?: boolean;
@@ -85,7 +90,11 @@ export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
           >
             {actions.map((action, index) => (
               <Fragment key={action.label}>
-                {index > 0 && actions[index - 1]?.section !== action.section ? (
+                {/* Only a destructive group is set apart, so it is not hit by accident;
+                    a handful of items needs no other rules. */}
+                {index > 0 &&
+                action.tone === "danger" &&
+                actions[index - 1]?.section !== action.section ? (
                   <div
                     className="mx-2 my-1 border-t border-[var(--glass-border-subtle)]"
                     role="separator"
@@ -93,6 +102,8 @@ export function useGroupMenu(label: string, actions: GroupMenuActionItem[]) {
                 ) : null}
                 <GroupMenuAction
                   label={action.label}
+                  detail={action.detail}
+                  ariaLabel={action.ariaLabel}
                   icon={action.icon}
                   iconSlot={hasIcons}
                   tone={action.tone}

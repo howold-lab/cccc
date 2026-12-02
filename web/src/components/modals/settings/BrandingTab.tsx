@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import * as api from "../../../services/api";
 import { useBrandingStore } from "../../../stores";
 import { resolveThemeAwareFaviconUrl, resolveThemeAwareLogoUrl } from "../../../utils/branding";
+import { formatDaemonError } from "../../../utils/daemonErrorText";
 import { inputClass, secondaryButtonClass } from "./types";
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSaveBar } from "./SettingsKit";
 
@@ -80,7 +81,7 @@ export function BrandingTab({ isDark, isActive = true }: BrandingTabProps) {
     try {
       const resp = await api.uploadWebBrandingAsset(assetKind, file);
       if (!resp.ok) {
-        setError(resp.error?.message || t("branding.uploadFailed"));
+        setError(formatDaemonError(resp.error, t("branding.uploadFailed")));
         return;
       }
       setBranding(resp.result?.branding);
@@ -153,7 +154,7 @@ export function BrandingTab({ isDark, isActive = true }: BrandingTabProps) {
       ) : null}
 
       <SettingsCard title={t("branding.preview")}>
-        <div className="px-5 py-4">
+        <div className="py-4">
           <div
             aria-label={t("branding.preview")}
             className="flex min-w-0 items-center gap-3 rounded-[10px] bg-[var(--color-bg-secondary)] px-4 py-3"

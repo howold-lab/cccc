@@ -42,7 +42,7 @@ describe("useUIStore sidebar width", () => {
     expect(mod.clampSidebarWidth(NaN)).toBe(mod.SIDEBAR_DEFAULT_WIDTH);
     expect(mod.clampSidebarWidth(281.7)).toBe(282);
     expect(mod.SIDEBAR_MAX_WIDTH).toBe(360);
-    expect(mod.getSidebarWidthCssValue(999)).toBe("clamp(248px, 360px, min(360px, 34vw))");
+    expect(mod.getSidebarWidthCssValue(999)).toBe("clamp(200px, 360px, min(360px, 34vw))");
   });
 
   it("tracks presentation dock open state per group", async () => {
@@ -127,6 +127,21 @@ describe("useUIStore sidebar width", () => {
     expect(
       mod.getChatSession("g-demo", mod.useUIStore.getState().chatSessions).scrollSnapshot,
     ).toBeNull();
+  });
+
+  it("keeps a Group on Attachments across a reload and drops an unknown filter", async () => {
+    localStorageMock.setItem(
+      "cccc-chat-sessions",
+      JSON.stringify({
+        "g-files": { chatFilter: "attachments" },
+        "g-odd": { chatFilter: "images" },
+      }),
+    );
+
+    const mod = await import("../../src/stores/useUIStore");
+    const sessions = mod.useUIStore.getState().chatSessions;
+    expect(mod.getChatSession("g-files", sessions).chatFilter).toBe("attachments");
+    expect(mod.getChatSession("g-odd", sessions).chatFilter).toBe("all");
   });
 
   it("ignores obsolete runtime dock and Presentation display payloads on reload", async () => {

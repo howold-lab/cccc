@@ -35,7 +35,7 @@ it("prefers Japanese glyphs for Japanese LCD body text in both font modes", () =
   }
 });
 
-it("sets message text by the body-font choice and keeps code in the code font", () => {
+it("sets message text in the chosen body font while controls keep the interface face", () => {
   const root = document.documentElement;
   const previousStyle = root.getAttribute("data-ui-style");
   const previousBody = root.getAttribute("data-lcd-body");

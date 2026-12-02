@@ -4,7 +4,7 @@ Get CCCC running in 10 minutes.
 
 ## Choose Your Approach
 
-CCCC offers two ways to get started:
+CCCC offers three ways to get started:
 
 <div class="vp-card-container">
 
@@ -41,22 +41,23 @@ CCCC offers two ways to get started:
 
 ## Prerequisites
 
-The website installer does not require Python or a Rust toolchain. You need
-Linux x86-64 with glibc 2.28+, Apple Silicon macOS 11+, or Windows x86-64, plus
-at least one AI agent CLI. CCCC v0.4.37 is the final archived release for Intel
-Macs.
+The website installer does not require Python or a Rust toolchain, and CCCC needs
+no database server, message broker or Docker. You need
+Linux x86-64 with glibc 2.28+, Apple Silicon macOS 11+, or Windows x86-64; CCCC
+v0.4.37 is the final archived release for Intel Macs. You also need at least one
+way to run an agent:
 
-- At least one AI agent CLI:
+- A supported AI agent CLI:
   - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (recommended)
   - [Codex CLI](https://github.com/openai/codex)
   - [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference)
-  - [Cursor CLI](https://cursor.com/docs/cli/overview)
-  - [Devin CLI](https://docs.devin.ai/ja/cli)
+  - [Devin CLI](https://docs.devin.ai/cli)
   - [Kiro CLI](https://kiro.dev/docs/cli/)
   - [Kilo Code CLI](https://kilo.ai/docs/code-with-ai/platforms/cli)
   - [Antigravity CLI](https://antigravity.google/docs/cli-overview)
   - [Kimi Code](https://github.com/MoonshotAI/kimi-code)
-- Or a ChatGPT account with remote MCP connector support for the ChatGPT Web Model runtime
+  - Plus Cline, Droid, Amp, Auggie, Grok Build, Hermes, OpenCode, Pi, DeepSeek Harness, and more — see [Supported Runtimes](../runtimes)
+- Or a supported Web model runtime (`web_model`, `chatgpt_dots`, `grok_web_model`)
 - Or a custom runtime command if you wire MCP manually
 
 The MCP JavaScript code mode (`cccc_code_exec` / `cccc_code_wait`) additionally
@@ -83,6 +84,10 @@ Run `cccc doctor` to verify these dependencies. CCCC does not install OS package
 ## Installation
 
 ### Upgrading from older versions
+
+The tmux-first 0.3.x line is archived at
+[cccc-tmux](https://github.com/ChesterRa/cccc-tmux). Keep its data:
+installing 0.4.x does not convert 0.3.x sessions into Groups.
 
 If you have an older version of cccc-pair installed (e.g., 0.3.x), uninstall
 it using the method that installed it. For a pipx installation:
@@ -121,7 +126,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointMan
 ```
 
 The installer downloads a checksum-verified native executable and refuses to
-overwrite a command it does not own.
+overwrite a command it does not own. It installs into `~/.local/bin` (on Windows,
+`%LOCALAPPDATA%\CCCC\bin`); set `CCCC_INSTALL_DIR` to use another directory, for
+example when a `cccc` there belongs to another installation. For the default
+directory it also puts that directory first on your user PATH; set
+`CCCC_NO_MODIFY_PATH=1` to leave PATH alone. In a new terminal, `cccc doctor`
+shows which `cccc` your PATH selects and any conflicting commands.
 
 The website installer resolves the latest stable GitHub Release each time it
 runs, including when upgrading an existing standalone installation. It does not
@@ -168,7 +178,8 @@ cd cccc
 ```
 
 Use `cargo run --locked --features standalone -p cccc --bin cccc -- --port 0`
-for an iterative debug build. On Windows, run
+for an iterative debug build. On Windows, use the `x86_64-pc-windows-msvc` Rust
+toolchain, run
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_package.ps1`
 and then `.\target\release\cccc.exe`.
 

@@ -1,13 +1,18 @@
-import { groupSidebarRowClass } from "./groupSidebarModel";
-import { ConnectLinkIcon, GroupArchiveIcon, GroupArchiveRestoreIcon } from "../Icons";
-import { GroupConnectionBadge } from "../../features/connect/GroupConnectionBadge";
+import { useTranslation } from "react-i18next";
+import {
+  formatSidebarGroupTooltip,
+  groupSidebarButtonClass,
+  groupSidebarRowClass,
+} from "./groupSidebarModel";
+import { GroupArchiveIcon, GroupArchiveRestoreIcon } from "../Icons";
+import { useGroupConnectionMenuItem } from "../../features/connect/groupConnectionMenuItem";
 import type { GroupConnectionCount } from "../../features/connect/protocol";
 import { useCallback } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GroupMeta } from "../../types";
 import { classNames } from "../../utils/classNames";
-import { getGroupStatusFromSource } from "../../utils/groupStatus";
+import { GROUP_STATUS_LABEL_KEYS, getGroupStatusFromSource } from "../../utils/groupStatus";
 import { useGroupMenu, type GroupMenuActionItem } from "./useGroupMenu";
 import { GroupStatusIndicator } from "./GroupStatusIndicator";
 import { GroupLatestAge, GroupLatestLine } from "./GroupLatestLine";
@@ -59,17 +64,14 @@ export function SortableGroupItem({
 }: SortableGroupItemProps) {
   const gid = String(group.group_id || "");
   const collapsedLabel = usePendingGroupLabel(gid, group.title || gid);
+  const connectionItems = useGroupConnectionMenuItem(
+    connectionsLabel,
+    connection,
+    onOpenConnections,
+  );
   const menu = useGroupMenu(menuAriaLabel || menuActionLabel || "", [
     ...(runActions ?? []),
-    ...(onOpenConnections && connectionsLabel
-      ? [
-          {
-            label: connectionsLabel,
-            icon: <ConnectLinkIcon size={15} />,
-            onClick: onOpenConnections,
-          },
-        ]
-      : []),
+    ...connectionItems,
     ...(onMenuAction && menuActionLabel
       ? [
           {
@@ -96,7 +98,10 @@ export function SortableGroupItem({
     isDragging,
   } = useSortable({ id: gid, disabled: dragDisabled });
   const style = { transform: CSS.Transform.toString(transform), transition };
+  const { t } = useTranslation("layout");
   const status = getGroupStatusFromSource(group);
+  const groupTitle = group.title || gid;
+  const rowTitle = formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key]));
   const setItemActivatorRef = useCallback(
     (node: HTMLElement | null) => {
       setActivatorNodeRef(node);
@@ -122,18 +127,20 @@ export function SortableGroupItem({
   };
 
   if (isCollapsed) {
-    const initial = (group.title || gid).charAt(0).toUpperCase();
+    const initial = groupTitle.charAt(0).toUpperCase();
     return (
       <div ref={setNodeRef} style={style}>
         <button
           ref={setItemActivatorRef}
           {...attributes}
           {...listeners}
+          data-sidebar-group-row="collapsed"
+          data-sidebar-group-status={status.key}
           className={classNames(
             "w-11 h-11 rounded-xl flex items-center justify-center transition-all relative",
             !dragDisabled && "cursor-grab select-none active:cursor-grabbing",
             isDragging && "opacity-50 shadow-lg",
-            isActive ? "glass-group-item-active" : "glass-group-item hover:scale-105",
+            isActive ? "glass-group-item-active" : "glass-group-item",
           )}
           onClick={onSelect}
           onContextMenu={menu.onContextMenu}
@@ -141,10 +148,11 @@ export function SortableGroupItem({
           aria-keyshortcuts={keyboardReorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
           onMouseEnter={onWarm}
           onFocus={onWarm}
-          title={group.title || gid}
+          title={rowTitle}
           aria-label={collapsedLabel}
         >
           <span
+            data-sidebar-group-name=""
             className={classNames(
               "text-sm font-semibold",
               isActive
@@ -154,11 +162,7 @@ export function SortableGroupItem({
           >
             {initial}
           </span>
-          <GroupStatusIndicator
-            status={status}
-            className="absolute -bottom-0.5 -right-0.5 ring-2 ring-[var(--color-bg-primary)]"
-          />
-          <GroupPendingIndicator groupId={gid} groupName={group.title || gid} collapsed />
+          <GroupPendingIndicator groupId={gid} groupName={groupTitle} collapsed />
         </button>
         {menu.menu}
       </div>
@@ -177,6 +181,8 @@ export function SortableGroupItem({
         // here: Enter/Space keep selecting the group, and Alt+Arrow moves it.
         // dnd-kit's own aria-roledescription and aria-describedby survive the
         // override, so the row still announces itself as sortable.
+        data-sidebar-group-row=""
+        data-sidebar-group-status={status.key}
         className={classNames(
           groupSidebarRowClass,
           // The removed grip carried select-none; the row now hosts the touch
@@ -203,8 +209,9 @@ export function SortableGroupItem({
           role="button"
           aria-current={isActive ? "page" : undefined}
           aria-keyshortcuts={keyboardReorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+          title={rowTitle}
           className={classNames(
-            "flex-1 min-w-0 min-h-[44px] md:min-h-8 pointer-coarse:min-h-[44px] flex items-center justify-between gap-2 text-left",
+            groupSidebarButtonClass,
             !dragDisabled && "!cursor-grab active:!cursor-grabbing",
           )}
           onClick={onSelect}
@@ -217,15 +224,16 @@ export function SortableGroupItem({
             <span className="flex min-w-0 flex-1 flex-col py-0.5">
               <span className="flex min-w-0 items-baseline gap-2">
                 <span
+                  data-group-row-name=""
                   className={classNames(
                     "min-w-0 flex-1 text-sm truncate",
                     isActive
                       ? "font-semibold text-[rgb(35,36,37)] dark:text-white"
                       : "font-normal text-[var(--color-text-primary)] group-hover/item:text-[var(--color-text-primary)]",
                   )}
-                  title={group.title || gid}
+                  title={rowTitle}
                 >
-                  {group.title || gid}
+                  {groupTitle}
                 </span>
                 {isArchived ? null : <GroupLatestAge groupId={gid} />}
               </span>
@@ -233,22 +241,25 @@ export function SortableGroupItem({
             </span>
           </div>
         </button>
-        <GroupPendingIndicator groupId={gid} groupName={group.title || gid} />
-        {connection?.count && onOpenConnections ? (
-          <div className="flex w-[44px] shrink-0 justify-end">
-            <GroupConnectionBadge connection={connection} onClick={onOpenConnections} compact />
-          </div>
-        ) : null}
-        {menu.available && (
-          <div className="flex w-8 shrink-0 justify-end pointer-coarse:w-[44px]">
+        {/* Render the pending slot only when a badge is present so rows keep full width for
+            the Group name. The connection count stays in the menu. */}
+        <div
+          data-group-pending-slot=""
+          className="flex shrink-0 items-center justify-end empty:hidden"
+        >
+          <GroupPendingIndicator groupId={gid} groupName={groupTitle} />
+        </div>
+        <div className="flex w-8 shrink-0 justify-end pointer-coarse:w-[44px]">
+          {menu.available && (
             <GroupItemMenuTrigger
+              touchTarget
               isActive={isActive}
               label={menuAriaLabel || menuActionLabel || connectionsLabel || ""}
               open={menu.open}
               onToggle={menu.toggle}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
       {menu.menu}
     </div>

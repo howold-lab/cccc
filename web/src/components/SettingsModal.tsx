@@ -1,6 +1,8 @@
 // SettingsModal renders the settings modal.
 import { GroupConnectionsPanel } from "../features/connect/GroupConnectionsControl";
-import { lazy, Suspense, useState, useEffect, useRef, useMemo } from "react";
+import { ExistingSessionsHint } from "../features/connect/ExistingSessionsHint";
+import { canOpenExistingSessions } from "../features/connect/existingSessionsAccess";
+import { lazy, Suspense, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { GroupDoc, GroupSettings, WebAccessSession } from "../types";
 import * as api from "../services/api";
@@ -11,11 +13,13 @@ import {
   writeSettingsLastLocation,
 } from "./modals/settings/settingsLastLocation";
 import { ModalFrame } from "./modals/ModalFrame";
+import { SettingsNotice } from "./modals/settings/SettingsKit";
 import { SettingsNavigation } from "./modals/settings/SettingsNavigation";
 import { useSettingsDiagnostics } from "./modals/settings/useSettingsDiagnostics";
 import { useSettingsIMBridge } from "./modals/settings/useSettingsIMBridge";
 import { useModalA11y } from "../hooks/useModalA11y";
 import { useChatObscuringView } from "../hooks/useChatObscuringView";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 
 const AutomationTab = lazy(() =>
   import("./modals/settings/AutomationTab").then((module) => ({ default: module.AutomationTab })),
@@ -65,6 +69,11 @@ const AccountTab = lazy(() =>
 const WebAccessTab = lazy(() =>
   import("./modals/settings/WebAccessTab").then((module) => ({ default: module.WebAccessTab })),
 );
+const SessionAccessTab = lazy(() =>
+  import("./modals/settings/SessionAccessTab").then((module) => ({
+    default: module.SessionAccessTab,
+  })),
+);
 const WebModelConnectorsTab = lazy(() =>
   import("./modals/settings/WebModelConnectorsTab").then((module) => ({ default: module.default })),
 );
@@ -99,10 +108,11 @@ interface SettingsModalProps {
   notificationsAllowed?: boolean;
 }
 
-function SettingsTabFallback() {
+export function SettingsTabFallback() {
+  const { t } = useTranslation("common");
   return (
     <div className="rounded-2xl border border-[var(--glass-border-subtle)] bg-[var(--glass-tab-bg)] p-5 text-sm text-[var(--color-text-secondary)]">
-      Loading...
+      {t("loading")}
     </div>
   );
 }
@@ -125,12 +135,16 @@ export function SettingsModal({
   const [voiceAudioRequest, setVoiceAudioRequest] = useState(0);
   const [voiceFeatureRequest, setVoiceFeatureRequest] = useState(0);
   const [voiceAnalystRequest, setVoiceAnalystRequest] = useState(0);
-  const voiceBeforeLeave = useRef<() => boolean>(() => true);
+  const settingsBeforeLeave = useRef<() => boolean>(() => true);
+  const registerBeforeLeave = useCallback((guard: () => boolean) => {
+    settingsBeforeLeave.current = guard;
+  }, []);
   const requestClose = () => {
-    if (voiceBeforeLeave.current()) onClose();
+    if (settingsBeforeLeave.current()) onClose();
   };
   const initialVoiceFocus = useRef<HTMLElement | null>(null);
   const { modalRef } = useModalA11y(isOpen, requestClose, { initialFocusRef: initialVoiceFocus });
+  const phoneLayout = useMediaQuery("(width < 40rem)");
   useChatObscuringView(isOpen);
   const [initialLocation] = useState(() => readSettingsLastLocation(Boolean(groupId)));
   const [scope, setScope] = useState<SettingsScope>(() => initialLocation.scope);
@@ -147,8 +161,13 @@ export function SettingsModal({
   }>();
   const settingsTarget = useModalStore((state) => state.settingsTarget);
   const clearSettingsTarget = useModalStore((state) => state.clearSettingsTarget);
+  const [releaseCheckRequest, setReleaseCheckRequest] = useState(0);
+  const consumeReleaseCheck = useCallback(() => setReleaseCheckRequest(0), []);
   useEffect(() => {
-    if (!isOpen) setWebModelFocusTarget(undefined);
+    if (!isOpen) {
+      setWebModelFocusTarget(undefined);
+      setReleaseCheckRequest(0);
+    }
   }, [isOpen]);
 
   // Delivery settings state
@@ -183,6 +202,7 @@ export function SettingsModal({
     clearTail,
     devActors,
     developerMode,
+    savedDeveloperMode,
     setDeveloperMode,
     terminalBacklogMiB,
     setTerminalBacklogMiB,
@@ -193,6 +213,7 @@ export function SettingsModal({
     assistantRuntimeVisibility,
     setAssistantRuntimeVisibility,
     obsBusy,
+    observabilityDirty,
     handleSaveObservability,
     debugSnapshot,
     debugSnapshotErr,
@@ -259,6 +280,7 @@ export function SettingsModal({
     setImWecomSecret,
     imWeixinAccountId,
     setImWeixinAccountId,
+    imSecretSaved,
     weixinLoginStatus,
     handleStartWeixinLogin,
     handleVerifyWeixin,
@@ -421,6 +443,16 @@ export function SettingsModal({
     }
   };
 
+  // A save bar is live only when its fields differ from the saved Group settings, read with
+  // the same defaults the drafts start from.
+  const deliveryDirty =
+    mailNoticeAfterSeconds !== (settings?.mail_notice_after_seconds ?? 1800) ||
+    mailNoticeIdleAfterSeconds !== (settings?.mail_notice_idle_after_seconds ?? 60) ||
+    replyNoticeAfterSeconds !== (settings?.reply_notice_after_seconds ?? 900);
+  const messagingDirty = defaultSendTo !== (settings?.default_send_to || "foreman");
+  const transcriptDirty =
+    terminalVisibility !== (settings?.terminal_transcript_visibility || "foreman");
+
   const handleSaveDeliverySettings = async () => {
     await saveGroupSettings({
       mail_notice_after_seconds: mailNoticeAfterSeconds,
@@ -468,6 +500,7 @@ export function SettingsModal({
         ? [
             { id: "branding" as const, label: t("tabs.branding") },
             { id: "webAccess" as const, label: t("tabs.webAccess") },
+            { id: "sessionAccess" as const, label: t("tabs.sessionAccess") },
             {
               id: "webModels" as const,
               label: t("tabs.webModels", { defaultValue: "ChatGPT Web Model" }),
@@ -490,7 +523,8 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!isOpen || !settingsTarget) return;
-    if (!voiceBeforeLeave.current()) {
+    if (settingsTarget.checkRelease && !globalSettingsEnabled) return;
+    if (!settingsBeforeLeave.current()) {
       clearSettingsTarget();
       return;
     }
@@ -501,6 +535,11 @@ export function SettingsModal({
           ? "group"
           : "";
     const nextTab = String(settingsTarget.tab || "").trim();
+    setReleaseCheckRequest(
+      settingsTarget.checkRelease && nextScope === "global" && nextTab === "update"
+        ? settingsTarget.nonce
+        : 0,
+    );
     if (nextScope === "global") {
       setScope("global");
       setAccountReturnToWebAccess(false);
@@ -525,7 +564,7 @@ export function SettingsModal({
         : undefined,
     );
     clearSettingsTarget();
-  }, [clearSettingsTarget, isOpen, settingsTarget]);
+  }, [clearSettingsTarget, globalSettingsEnabled, isOpen, settingsTarget]);
 
   const groupTabs: { id: GroupTabId; label: string }[] = [
     { id: "guidance", label: t("tabs.guidance") },
@@ -542,6 +581,7 @@ export function SettingsModal({
   ];
   const tabs = scope === "group" ? groupTabs : globalScopeEnabled ? globalTabs : [];
   const activeTab = scope === "group" ? groupTab : globalTab;
+  const mobilePanelTab = phoneLayout && tabs.some((tab) => tab.id === activeTab);
   const setActiveTab = (tab: GroupTabId | GlobalTabId) => {
     setAccountReturnToWebAccess(false);
     setFocusReachOnOpen(false);
@@ -614,13 +654,13 @@ export function SettingsModal({
           tabs={tabs}
           activeTab={activeTab}
           onScopeChange={(nextScope) => {
-            if (nextScope !== scope && !voiceBeforeLeave.current()) return;
+            if (nextScope !== scope && !settingsBeforeLeave.current()) return;
             setAccountReturnToWebAccess(false);
             setFocusReachOnOpen(false);
             setScope(nextScope);
           }}
           onTabChange={(tab) => {
-            if (tab !== activeTab && !voiceBeforeLeave.current()) return;
+            if (tab !== activeTab && !settingsBeforeLeave.current()) return;
             setActiveTab(tab as GroupTabId | GlobalTabId);
           }}
         />
@@ -628,16 +668,18 @@ export function SettingsModal({
         {/* Main Content Area */}
         <div
           ref={contentScrollRef}
+          id={mobilePanelTab ? "settings-mobile-panel" : undefined}
+          role={mobilePanelTab ? "tabpanel" : undefined}
+          aria-labelledby={mobilePanelTab ? `settings-mobile-tab-${activeTab}` : undefined}
           className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-subtle flex flex-col [scrollbar-gutter:stable] bg-[var(--color-bg-primary)]"
         >
           <div className="px-4 pt-5 pb-4 sm:px-8 sm:pt-7 lg:px-10 space-y-6">
             {scope === "global" && !globalSettingsEnabled && !currentBrowserSignedIn ? (
-              <div
-                data-status-tone="warning"
-                className={`rounded-xl border p-6 ${isDark ? "border-amber-700/40 bg-amber-900/10 text-amber-200" : "border-amber-200 bg-amber-50 text-amber-800"}`}
-              >
-                <div className="text-sm font-semibold">{t("navigation.globalLockedTitle")}</div>
-                <div className="mt-2 text-sm leading-6">{t("navigation.globalLockedContent")}</div>
+              <div>
+                <SettingsNotice tone="warning">
+                  <div className="font-medium">{t("navigation.globalLockedTitle")}</div>
+                  <div className="mt-1">{t("navigation.globalLockedContent")}</div>
+                </SettingsNotice>
                 {groupId ? (
                   <button
                     type="button"
@@ -664,6 +706,14 @@ export function SettingsModal({
                           {t("layout:groupConnections.description")}
                         </p>
                       </div>
+                      <ExistingSessionsHint
+                        onOpen={() => {
+                          if (!canOpenExistingSessions(groupId) || !settingsBeforeLeave.current())
+                            return;
+                          onClose();
+                          useModalStore.getState().openExistingSessions(groupId);
+                        }}
+                      />
                       <GroupConnectionsPanel
                         key={groupId}
                         groupId={groupId}
@@ -689,6 +739,7 @@ export function SettingsModal({
                         : undefined
                     }
                     devActors={devActors}
+                    onBeforeLeaveChange={registerBeforeLeave}
                   />
                 )}
 
@@ -696,6 +747,7 @@ export function SettingsModal({
                   <DeliveryTab
                     isDark={isDark}
                     busy={busy}
+                    dirty={deliveryDirty}
                     mailNoticeAfterSeconds={mailNoticeAfterSeconds}
                     setMailNoticeAfterSeconds={setMailNoticeAfterSeconds}
                     mailNoticeIdleAfterSeconds={mailNoticeIdleAfterSeconds}
@@ -710,6 +762,7 @@ export function SettingsModal({
                   <MessagingTab
                     isDark={isDark}
                     busy={busy}
+                    dirty={messagingDirty}
                     defaultSendTo={defaultSendTo}
                     setDefaultSendTo={setDefaultSendTo}
                     onSave={handleSaveMessagingSettings}
@@ -718,6 +771,8 @@ export function SettingsModal({
 
                 {activeTab === "im" && (
                   <IMBridgeTab
+                    // A save still on its way for one Group must not show in another's.
+                    key={groupId ?? ""}
                     isDark={isDark}
                     groupId={groupId}
                     imStatus={imStatus}
@@ -748,6 +803,7 @@ export function SettingsModal({
                     setImWecomSecret={setImWecomSecret}
                     imWeixinAccountId={imWeixinAccountId}
                     setImWeixinAccountId={setImWeixinAccountId}
+                    imSecretSaved={imSecretSaved}
                     weixinLoginStatus={weixinLoginStatus}
                     onStartWeixinLogin={handleStartWeixinLogin}
                     onVerifyWeixin={handleVerifyWeixin}
@@ -768,6 +824,7 @@ export function SettingsModal({
                     devActors={devActors}
                     terminalVisibility={terminalVisibility}
                     setTerminalVisibility={setTerminalVisibility}
+                    transcriptDirty={transcriptDirty}
                     onSaveTranscriptSettings={handleSaveTranscriptSettings}
                     tailActorId={tailActorId}
                     setTailActorId={setTailActorId}
@@ -841,9 +898,7 @@ export function SettingsModal({
                     onSectionChange={setVoiceSection}
                     isDark={isDark}
                     isActive={isOpen}
-                    onBeforeLeaveChange={(guard) => {
-                      voiceBeforeLeave.current = guard;
-                    }}
+                    onBeforeLeaveChange={registerBeforeLeave}
                   />
                 )}
 
@@ -884,6 +939,12 @@ export function SettingsModal({
                   />
                 )}
 
+                {activeTab === "sessionAccess" && (
+                  <SessionAccessTab
+                    isActive={scope === "global" && activeTab === "sessionAccess"}
+                  />
+                )}
+
                 {activeTab === "webModels" && (
                   <WebModelConnectorsTab
                     focusTarget={webModelFocusTarget}
@@ -897,7 +958,11 @@ export function SettingsModal({
                 )}
 
                 {activeTab === "update" && (
-                  <UpdateTab isActive={scope === "global" && activeTab === "update"} />
+                  <UpdateTab
+                    isActive={scope === "global" && activeTab === "update"}
+                    releaseCheckRequest={releaseCheckRequest}
+                    onReleaseCheckConsumed={consumeReleaseCheck}
+                  />
                 )}
 
                 {activeTab === "developer" && (
@@ -909,6 +974,7 @@ export function SettingsModal({
                     daemonVersion={daemonVersion}
                     runtimeInfoErr={runtimeInfoErr}
                     developerMode={developerMode}
+                    savedDeveloperMode={savedDeveloperMode}
                     setDeveloperMode={setDeveloperMode}
                     terminalBacklogMiB={terminalBacklogMiB}
                     setTerminalBacklogMiB={setTerminalBacklogMiB}
@@ -919,6 +985,7 @@ export function SettingsModal({
                     assistantRuntimeVisibility={assistantRuntimeVisibility}
                     setAssistantRuntimeVisibility={setAssistantRuntimeVisibility}
                     obsBusy={obsBusy}
+                    observabilityDirty={observabilityDirty}
                     onSaveObservability={handleSaveObservability}
                     debugSnapshot={debugSnapshot}
                     debugSnapshotErr={debugSnapshotErr}

@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Laptop } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { LcdIcon } from "../../components/Icons";
 import { Button } from "../../components/ui/button";
 import type { SessionNodeDevice } from "../../services/api/sessionNodes";
 
@@ -10,14 +11,12 @@ export function SessionNodeDevices({
   revokeId,
   setRevokeId,
   revoke,
-  onChooseSessions,
 }: {
   devices: SessionNodeDevice[];
   busy: boolean;
   revokeId: string;
   setRevokeId: (id: string) => void;
   revoke: () => Promise<void>;
-  onChooseSessions: (device: SessionNodeDevice) => void;
 }) {
   const { t } = useTranslation("layout");
   const listId = useId();
@@ -35,7 +34,9 @@ export function SessionNodeDevices({
         return (
           <li key={device.node_id} className="min-w-0 space-y-2.5 py-3">
             <div className="flex min-w-0 items-start gap-2.5">
-              <Laptop
+              <LcdIcon
+                icon={Laptop}
+                glyph="server"
                 size={18}
                 aria-hidden="true"
                 className="mt-0.5 shrink-0 text-[var(--color-text-secondary)]"
@@ -100,19 +101,6 @@ export function SessionNodeDevices({
             ) : (
               device.enabled && (
                 <div className="flex flex-wrap gap-1">
-                  {online && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="max-sm:min-h-11"
-                      aria-describedby={identity}
-                      disabled={busy}
-                      onClick={() => onChooseSessions(device)}
-                    >
-                      {t("sessionNodes.chooseSessionsToJoin")}
-                    </Button>
-                  )}
                   <Button
                     type="button"
                     variant="ghost"

@@ -11,7 +11,7 @@ import type { BoardTask } from "./useTaskOverviewData";
 function taskKeywords(taskId: string, title: string, activeStep: string): string[] {
   const raw = `${taskId} ${title} ${activeStep}`;
   const tokens = raw
-    .split(/[\s\-_/:：,，。、「」『』（）()【】\[\]·|]+/)
+    .split(/[\s\-_/:：,，。、「」『』（）()【】[\]·|]+/)
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s.length >= 2);
   return [...new Set(tokens)];
@@ -202,7 +202,10 @@ export function TaskDetailDrawer({
           >
             {task.id}
           </span>
-          <span className="max-w-[14rem] truncate rounded-full px-2.5 py-0.5 text-xs" data-board-group>
+          <span
+            className="max-w-[14rem] truncate rounded-full px-2.5 py-0.5 text-xs"
+            data-board-group
+          >
             {groupTitle}
           </span>
           <span
@@ -214,7 +217,9 @@ export function TaskDetailDrawer({
           </span>
           <span className="text-xs text-[var(--color-text-tertiary)]">
             {task.assignee || t("overview.tasks.unassigned")}
-            {task.updated_at ? ` · ${t("overview.tasks.since", { age: age(task.updated_at) })}` : ""}
+            {task.updated_at
+              ? ` · ${t("overview.tasks.since", { age: age(task.updated_at) })}`
+              : ""}
           </span>
 
           <div className="ml-auto flex shrink-0 items-center gap-3 text-xs">
@@ -250,7 +255,10 @@ export function TaskDetailDrawer({
 
         <div className="grid min-h-0 flex-1 overflow-y-auto md:grid-cols-[1.08fr_0.92fr] md:overflow-hidden">
           {/* Left column: title, current spotlight, background notes, streamlined steps */}
-          <div className="flex min-h-0 flex-col gap-4 px-6 py-5 md:overflow-y-auto" data-task-modal-left>
+          <div
+            className="flex min-h-0 flex-col gap-4 px-6 py-5 md:overflow-y-auto"
+            data-task-modal-left
+          >
             <div>
               <h2 className="text-[19px] font-semibold leading-snug text-[var(--color-text-primary)]">
                 {task.title || task.id}
@@ -261,7 +269,11 @@ export function TaskDetailDrawer({
                   className="mt-3 flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[13px]"
                   data-task-spotlight
                 >
-                  <span className="mt-[2px] shrink-0 text-[11px]" aria-hidden="true" data-task-step-icon="in_progress">
+                  <span
+                    className="mt-[2px] shrink-0 text-[11px]"
+                    aria-hidden="true"
+                    data-task-step-icon="in_progress"
+                  >
                     ●
                   </span>
                   <div className="min-w-0 flex-1">
@@ -324,7 +336,11 @@ export function TaskDetailDrawer({
                     style={{ width: `${(entry.checklistDone / entry.checklistTotal) * 100}%` }}
                   />
                 </div>
-                <div className="grid gap-2 rounded-xl p-3.5" data-task-drawer-card data-task-drawer-steps>
+                <div
+                  className="grid gap-2 rounded-xl p-3.5"
+                  data-task-drawer-card
+                  data-task-drawer-steps
+                >
                   {openSteps.length > 0 ? (
                     <ul className="grid gap-2">
                       {openSteps.map((item, index) => {
@@ -350,7 +366,10 @@ export function TaskDetailDrawer({
                   ) : null}
 
                   {doneSteps.length > 0 ? (
-                    <div className={openSteps.length > 0 ? "pt-2" : ""} data-task-done-fold={openSteps.length > 0 ? "bordered" : undefined}>
+                    <div
+                      className={openSteps.length > 0 ? "pt-2" : ""}
+                      data-task-done-fold={openSteps.length > 0 ? "bordered" : undefined}
+                    >
                       <button
                         type="button"
                         onClick={() => setShowDoneSteps((v) => !v)}
@@ -358,7 +377,9 @@ export function TaskDetailDrawer({
                         data-task-done-toggle
                       >
                         <span>{showDoneSteps ? "▾" : "▸"}</span>
-                        <span>{t("overview.tasks.drawer.doneStepsCount", { count: doneSteps.length })}</span>
+                        <span>
+                          {t("overview.tasks.drawer.doneStepsCount", { count: doneSteps.length })}
+                        </span>
                       </button>
                       {showDoneSteps ? (
                         <ul className="mt-2 grid gap-1.5">
@@ -388,7 +409,10 @@ export function TaskDetailDrawer({
           </div>
 
           {/* Right column: task-relevant conversation stream */}
-          <div className="flex min-h-0 flex-col gap-3 px-6 py-5 md:overflow-y-auto" data-task-modal-right>
+          <div
+            className="flex min-h-0 flex-col gap-3 px-6 py-5 md:overflow-y-auto"
+            data-task-modal-right
+          >
             <div className="flex items-center gap-2">
               <h3 className="text-xs font-medium text-[var(--color-text-tertiary)]">
                 {hasMatched
@@ -396,7 +420,10 @@ export function TaskDetailDrawer({
                   : t("overview.tasks.drawer.recentChat")}
               </h3>
               {hasMatched ? (
-                <span className="rounded-full px-2 py-px text-[10.5px]" data-overview-runtime-tag="primary">
+                <span
+                  className="rounded-full px-2 py-px text-[10.5px]"
+                  data-overview-runtime-tag="primary"
+                >
                   {t("overview.tasks.drawer.matchedBadge", { count: contextChats.length })}
                 </span>
               ) : null}

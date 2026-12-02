@@ -12,7 +12,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Hourglass, Mail } from "lucide-react";
 
-import { ActorAvatar } from "../../components/ActorAvatar";
 import { HoverTooltip } from "../../components/HoverTooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { LcdIcon, PlusIcon } from "../../components/Icons";
@@ -23,12 +22,17 @@ import { classNames } from "../../utils/classNames";
 import { hasManagedRuntimeOutput } from "../../utils/headlessRuntimeSupport";
 import { nativeSessionStatusKey } from "../../utils/nativeSessionStatus";
 import { runtimeConfirmationKeys } from "../../utils/runtimeConfirmationKeys";
+import {
+  getTerminalProgramReport,
+  terminalProgramStatusLabelKey,
+} from "../../utils/terminalProgramStatus";
 import { UNOBSERVABLE_WORKING_STATE } from "../../utils/terminalWorkingState";
 import type { LiveWorkCard } from "./liveWorkCards";
 import { RuntimeDockTicker } from "./RuntimeDockTicker";
+import { RuntimeDockAvatar } from "./RuntimeDockAvatar";
 import { buildRuntimeDockTickerEntries } from "./runtimeDockTickerEntries";
 import { buildRuntimeDockItems, type RuntimeDockItem } from "./runtimeDockItems";
-import { getRuntimeRingTone, type RuntimeRingTone } from "./runtimeDockRingTone";
+import { getRuntimeRingTone, type RuntimeRingTone } from "../../utils/runtimeRingTone";
 import { useStartupInputWaiting } from "../../hooks/useStartupInputWaiting";
 import { useUiStylePrefs, type LcdMotion } from "../../utils/uiStyle";
 
@@ -221,7 +225,7 @@ function RuntimeDockActorButtonView({
 }) {
   const { t } = useTranslation(["chat", "actors", "common"]);
   const chipStatusId = useId();
-  const motionPreference = useUiStylePrefs().lcdMotion;
+  const { lcdMotion: motionPreference } = useUiStylePrefs();
   const { isRunning, workingState } = useActorDisplayState({
     groupId,
     actor: item.actor,
@@ -266,20 +270,33 @@ function RuntimeDockActorButtonView({
   const nativeStatusKey = item.actor.external_session_id
     ? nativeSessionStatusKey(item.actor, groupState)
     : null;
-  const confirmationKeys = runtimeConfirmationKeys(item.actor.runtime);
-  const statusLabel = item.actor.runtime_confirmation_required
-    ? t(`actors:${confirmationKeys.pending}`)
-    : startupWaiting
-      ? t("actors:runtimeStartupInputPending")
-      : item.actor.runtime_confirmation_paused === true
-        ? t(`actors:${confirmationKeys.paused}`)
-        : nativeStatusKey
-          ? t(nativeStatusKey.includes(":") ? nativeStatusKey : `actors:${nativeStatusKey}`)
-          : item.liveWorkCard && !useRuntimeStatus
-            ? getLiveWorkBadgeLabel(item.liveWorkCard, (key, options) => t(`chat:${key}`, options))
-            : getRuntimeStatusLabel(isRunning, workingState, (key, options) =>
-                t(key === "error" ? "common:error" : `actors:${key}`, options),
-              );
+  const confirmationKeys = runtimeConfirmationKeys(
+    item.actor.runtime,
+    item.actor.runtime_confirmation_pause_reason,
+  );
+  const terminalReport = getTerminalProgramReport(item.actor);
+  const statusLabel = (() => {
+    if (item.actor.runtime_retired) return t("actors:runtimeDetection.retired");
+    if (item.actor.runtime_confirmation_required) return t(`actors:${confirmationKeys.pending}`);
+    if (startupWaiting) {
+      const wait = t("actors:runtimeStartupInputPending");
+      return terminalReport?.state === "blocked"
+        ? `${wait}\n${t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`)}`
+        : wait;
+    }
+    if (item.actor.runtime_confirmation_paused === true)
+      return t(`actors:${confirmationKeys.paused}`);
+    if (nativeStatusKey) {
+      return t(nativeStatusKey.includes(":") ? nativeStatusKey : `actors:${nativeStatusKey}`);
+    }
+    if (terminalReport) return t(`actors:${terminalProgramStatusLabelKey(terminalReport)}`);
+    if (item.liveWorkCard && !useRuntimeStatus) {
+      return getLiveWorkBadgeLabel(item.liveWorkCard, (key, options) => t(`chat:${key}`, options));
+    }
+    return getRuntimeStatusLabel(isRunning, workingState, (key, options) =>
+      t(key === "error" ? "common:error" : `actors:${key}`, options),
+    );
+  })();
   // When the daemon could not observe the agent, its diagnostic names the next step.
   const observationError = String(item.actor.runtime_observation_error || "").trim();
   const queuedCount = Math.max(0, Number(item.webModelQueuedCount || 0));
@@ -319,6 +336,16 @@ function RuntimeDockActorButtonView({
         <i />
       </span>
     ) : null;
+  const avatar = (
+    <RuntimeDockAvatar
+      item={item}
+      isDark={isDark}
+      isSmallScreen={isSmallScreen}
+      isInspectorOpen={isInspectorOpen}
+      isChip={variant === "chip"}
+      lcdRing={lcdRing}
+    />
+  );
 
   if (variant === "chip") {
     // The tile itself shows the state (dimmed when stopped, its line for busy, idle
@@ -364,16 +391,7 @@ function RuntimeDockActorButtonView({
               })}
             >
               <span className="lcd-member-tile">
-                <ActorAvatar
-                  avatarUrl={item.actor.avatar_url || undefined}
-                  runtime={item.runtime}
-                  title={item.actorLabel}
-                  isDark={isDark}
-                  sizeClassName="h-8 w-8"
-                  textClassName="text-[0.8125rem]"
-                  className="lcd-tile"
-                />
-                {lcdRing}
+                {avatar}
                 {mailCount > 0 ? (
                   <span className="lcd-member-mark" data-mark="mail" aria-hidden="true">
                     {mailCount > 99 ? "99+" : mailCount}
@@ -396,40 +414,15 @@ function RuntimeDockActorButtonView({
     );
   }
 
-  const dockAvatar = (
-    <ActorAvatar
-      avatarUrl={item.actor.avatar_url || undefined}
-      runtime={item.runtime}
-      title={item.actorLabel}
-      isDark={isDark}
-      sizeClassName={isSmallScreen ? "h-[33px] w-[33px]" : "h-[37px] w-[37px]"}
-      className={classNames(
-        "relative z-10 border-transparent shadow-[0_18px_34px_-22px_rgba(15,23,42,0.68)]",
-        "lcd-tile",
-        item.runner === "headless" ? (isDark ? "bg-slate-900" : "bg-slate-50") : undefined,
-      )}
-      accentRingClassName={isInspectorOpen ? (isDark ? "ring-white/10" : "ring-black/10") : null}
-    />
-  );
-
   return (
     <div className="relative flex items-end">
-      <span
-        // Shown at once on hover or focus, and held for 3 s after; no fade.
-        className="pointer-events-none absolute -top-[1.4rem] left-1/2 z-30 hidden max-w-[3.75rem] -translate-x-1/2 truncate text-center text-[9px] font-medium leading-[1.2] tracking-[0.01em] text-[var(--color-text-primary)] opacity-0 transition-opacity delay-[3000ms] duration-0 group-hover/runtime-dock:opacity-100 group-hover/runtime-dock:delay-0 group-has-[:focus-visible]/runtime-dock:opacity-100 group-has-[:focus-visible]/runtime-dock:delay-0 sm:block"
-        aria-hidden="true"
-      >
-        {item.actorLabel}
-      </span>
       <button
         type="button"
         onClick={handleOpenInspector}
         className={classNames(
           "group pointer-events-auto relative flex h-[50px] shrink-0 items-center justify-center rounded-full shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/40 focus-visible:ring-offset-0",
           "w-[50px] bg-transparent",
-          isInspectorOpen
-            ? classNames("scale-[1.04] shadow-[0_18px_40px_-28px_rgba(62,80,103,0.32)]")
-            : "hover:scale-[1.05] active:scale-[0.95]",
+          isInspectorOpen && "scale-[1.04] shadow-[0_18px_40px_-28px_rgba(62,80,103,0.32)]",
         )}
         data-lcd-dock-button
         data-tone={ringTone}
@@ -452,16 +445,14 @@ function RuntimeDockActorButtonView({
           .filter(Boolean)
           .join("\n")}
       >
-        <span className="lcd-member-tile">
-          {dockAvatar}
-          {lcdRing}
-        </span>
+        <span className="lcd-member-tile">{avatar}</span>
         {queuedCount > 0 ? (
           <span
             className="pointer-events-none absolute -right-0.5 -bottom-0.5 z-20 flex h-[17px] min-w-[17px] items-center justify-center px-1 text-[9px] font-semibold leading-none"
             aria-hidden="true"
             title={queuedLabel}
             data-dock-badge="queue"
+            data-press-static
           >
             {queuedCount > 99 ? "99+" : queuedCount}
           </span>
@@ -478,6 +469,7 @@ function RuntimeDockActorButtonView({
             aria-hidden="true"
             title={mailLabel}
             data-dock-badge="mail"
+            data-press-static
           >
             <LcdIcon
               icon={Mail}
@@ -596,8 +588,7 @@ export function RuntimeDock({
         type="button"
         onClick={onAddAgent}
         className={classNames(
-          "group/add-agent pointer-events-auto relative flex h-[50px] w-[50px] flex-shrink-0 items-center justify-center rounded-full shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/35 active:scale-[0.97]",
-          "bg-transparent hover:scale-[1.02]",
+          "group/add-agent pointer-events-auto relative flex h-[50px] w-[50px] flex-shrink-0 items-center justify-center rounded-full bg-transparent shadow-[0_14px_34px_-30px_rgba(15,23,42,0.52)] transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(143,163,187)]/35",
           isSmallScreen && "mb-1",
         )}
         aria-label={t("addAgent", { defaultValue: "Add an agent" })}
@@ -621,12 +612,12 @@ export function RuntimeDock({
     ) : null;
 
   return (
-    <div className="pointer-events-none relative z-30 px-3 md:px-4 md:pt-2.5">
+    <div className="pointer-events-none relative z-30 md:px-4 md:pt-2.5">
       <div className="mx-auto flex w-full max-w-[1400px] justify-center">
         <div
           className={classNames(
-            "group/runtime-dock pointer-events-none relative flex justify-center",
-            isSmallScreen ? "w-full max-w-[calc(100vw-2.5rem)] flex-col items-center" : "",
+            "pointer-events-none relative flex justify-center",
+            isSmallScreen ? "w-full min-w-0 flex-col items-center" : "",
           )}
         >
           <RuntimeDockTicker
@@ -635,7 +626,7 @@ export function RuntimeDock({
             entries={tickerEntries}
             suppressed={Boolean(activeRuntimeActorId)}
           />
-          <div className="flex min-w-0 max-w-full items-end gap-2">
+          <div className="flex min-w-0 max-w-full items-end gap-2" data-dock-plate>
             <div
               className={classNames(
                 "pointer-events-auto flex min-w-0 items-end gap-2",
@@ -865,6 +856,7 @@ function RuntimeDockMemberRow({
   return (
     <div
       className="lcd-members pointer-events-none"
+      data-dock-plate
       role="group"
       aria-label={t("runtimeDockMembers")}
     >

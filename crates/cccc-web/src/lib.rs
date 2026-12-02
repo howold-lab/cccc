@@ -16,7 +16,6 @@ mod readonly;
 mod request_origin;
 mod routes;
 mod security_headers;
-pub mod session_node;
 mod shutdown;
 mod update_hook;
 mod web_banner;
@@ -44,10 +43,10 @@ use tower_http::trace::TraceLayer;
 
 pub use readonly::WebMode;
 pub use update_hook::{
-    KeepPreview, KeepRefusal, LastUpdate, LocalBuild, LocalCandidate, UpdateAgent, UpdateAgents,
-    UpdateCheck, UpdateCheckHook, UpdateCheckScope, UpdateChecker, UpdateHook, UpdateHost,
-    UpdateMode, UpdatePreparation, UpdateRejection, UpdateRequest, UpdateServices, UpdateSource,
-    UpdateStatus,
+    AutomaticUpdateAction, AutomaticUpdateStatus, KeepPreview, KeepRefusal, LastUpdate, LocalBuild,
+    LocalCandidate, ReleaseNotice, UpdateAgent, UpdateAgents, UpdateCheck, UpdateCheckHook,
+    UpdateCheckScope, UpdateChecker, UpdateHook, UpdateHost, UpdateMode, UpdatePreparation,
+    UpdateRejection, UpdateRequest, UpdateServices, UpdateSource, UpdateStatus,
 };
 pub use web_banner::print as print_listening_banner;
 
@@ -260,6 +259,20 @@ pub fn app_with_mode(home: HomeLayout, web_mode: WebMode) -> Router {
     .0
 }
 
+#[cfg(test)]
+pub(crate) fn test_state(home: HomeLayout) -> AppState {
+    let (shutdown, _) = broadcast::channel(1);
+    app_with_shutdown(
+        home,
+        shutdown,
+        WebMode::Normal,
+        None,
+        LiveBinding::from_env(),
+        new_web_runtime_id(),
+    )
+    .3
+}
+
 fn new_web_runtime_id() -> String {
     format!("web_{}", uuid::Uuid::new_v4().simple())
 }
@@ -400,7 +413,7 @@ fn router_for_state(state: AppState) -> Router {
     if let Some(cors) = configured_cors_layer() {
         app = app.layer(cors);
     }
-    let relay_routes = session_node::relay_routes(
+    let relay_routes = cccc_session_node::relay_routes(
         state.home.clone(),
         state.web_mode.is_read_only(),
         state.shutdown.clone(),
@@ -693,6 +706,7 @@ where
     }
     tracing::info!(%address, "CCCC Rust Web listening");
     let (web_shutdown, _) = broadcast::channel(1);
+    let update_checker = update.checker.clone();
     let restart = (!matches!(restart_behavior, RestartBehavior::Disabled))
         .then(|| Arc::new(RestartHandle::new(web_shutdown.clone(), update)));
     let mut restart_rx = web_shutdown.subscribe();
@@ -738,11 +752,6 @@ where
         });
     }
     routes::spawn_web_model_supervisor(app_state.clone());
-    if !web_mode.is_read_only()
-        && let Err(error) = session_node::restore(&app_state.home).await
-    {
-        tracing::warn!(%error, "Could not restore the paired LAN session gateway");
-    }
     routes::spawn_grok_webhooks(app_state.clone());
     // An exhibit never installs voice models; the full Web clears what installs left behind.
     if !web_mode.is_read_only() {
@@ -752,9 +761,13 @@ where
         chet_group_input::spawn(app_state.clone());
     }
     routes::spawn_dots_events(app_state);
+    if let Some(checker) = &update_checker {
+        checker.set_serving(true);
+    }
     // Also notify shutdown subscribers if the server fails before its graceful
     // shutdown future fires.
     let shutdown_after_server = web_shutdown.clone();
+    let checker_at_shutdown = update_checker.clone();
     let server = async move {
         axum::serve(
             listener,
@@ -765,6 +778,9 @@ where
                 _ = shutdown => {},
                 _ = shutdown_signal() => {},
                 _ = restart_rx.recv() => {},
+            }
+            if let Some(checker) = &checker_at_shutdown {
+                checker.set_serving(false);
             }
             let _ = web_shutdown.send(());
             let _ = shutdown_started.send(());
@@ -787,10 +803,12 @@ where
         }
     };
     if !shutdown_was_sent {
+        if let Some(checker) = &update_checker {
+            checker.set_serving(false);
+        }
         let _ = shutdown_after_server.send(());
     }
     let other_shutdown = async {
-        session_node::stop(&runtime_home).await;
         if tokio::time::timeout(COMPONENT_SHUTDOWN_TIMEOUT, im_workers.shutdown())
             .await
             .is_err()

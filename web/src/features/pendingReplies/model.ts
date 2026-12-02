@@ -4,7 +4,7 @@ import { isChetAnswer } from "../../utils/chetIdentity";
 import { projectMessageMode } from "../../utils/crossGroupRecipients";
 import type { ReplyOption, ReplyState, StructuredQuestion } from "./types";
 
-type ReplyView = { state: ReplyState; question: StructuredQuestion | null };
+type ReplyView = { state: ReplyState; question: StructuredQuestion | null; cancelReason?: string };
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -63,6 +63,20 @@ export function parseQuestion(value: unknown): StructuredQuestion | null {
   };
 }
 
+/** The context and the question to show, the question once. A sender often repeats the
+ *  question as the message text, which becomes the context, or ends the context with it. */
+export function questionDisplayParts(question: StructuredQuestion): string[] {
+  const prompt = question.prompt.trim();
+  const context = (question.context ?? "").trim();
+  if (!context || context === prompt) return [question.prompt];
+  // Cut the repeated last paragraph off the context as written, so blank lines earlier
+  // in it, as in a code block, stay as they were.
+  const last = [...context.matchAll(/\n\s*\n/g)].pop();
+  if (last?.index !== undefined && context.slice(last.index + last[0].length).trim() === prompt)
+    return [context.slice(0, last.index).trimEnd(), question.prompt];
+  return [question.context ?? "", question.prompt];
+}
+
 /** The question as a record, without the instruction to answer it. */
 export function recordedQuestionText(
   question: StructuredQuestion,
@@ -76,7 +90,7 @@ export function recordedQuestionText(
     lines.push(
       `${recommendedLabel}: ${question.recommended.option_id} — ${question.recommended.reason}`,
     );
-  return [question.context, question.prompt, lines.join("\n")].filter(Boolean).join("\n\n");
+  return [...questionDisplayParts(question), lines.join("\n")].filter(Boolean).join("\n\n");
 }
 
 /** Use only a loaded, matching structured reply, never a draft, as an answer. */
@@ -239,7 +253,15 @@ export function pendingReplyView(
   )
     return { state: "unknown", question: null };
   if (obligation.replied) return { state: "answered", question };
-  if (obligation.cancelled) return { state: "withdrawn", question };
+  if (obligation.cancelled) {
+    const cancelReason =
+      typeof metadata.cancel_reason === "string" && metadata.cancel_reason.trim()
+        ? metadata.cancel_reason.trim()
+        : undefined;
+    return cancelReason
+      ? { state: "withdrawn", question, cancelReason }
+      : { state: "withdrawn", question };
+  }
   switch (metadata.requester) {
     case "available":
       return { state: "pending", question };

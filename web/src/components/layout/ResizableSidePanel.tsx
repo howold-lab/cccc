@@ -69,7 +69,15 @@ export function ResizableSidePanel({
         ref={panelRef}
         style={{ width: `${layout.width}px` }}
       >
-        {content}
+        {/* The content keeps its full width while the panel grows open, so it is revealed
+            rather than squeezed. */}
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          style={{ minWidth: `${layout.width}px` }}
+          data-side-panel-content
+        >
+          {content}
+        </div>
       </div>
     </>
   );

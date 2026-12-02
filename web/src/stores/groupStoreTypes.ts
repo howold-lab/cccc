@@ -12,7 +12,12 @@ import type {
   RuntimeInfo,
   StreamingActivity,
 } from "../types";
-import type { ChatWindowState, GroupChatBucket, ObligationStatusPatch } from "./groupStoreCore";
+import type {
+  ChatWindowOptions,
+  ChatWindowState,
+  GroupChatBucket,
+  ObligationStatusPatch,
+} from "./groupStoreCore";
 
 export interface GroupState {
   groups: GroupMeta[];
@@ -116,6 +121,7 @@ export interface GroupState {
       running?: boolean;
       effective_working_state?: string;
       effective_working_reason?: string;
+      terminal_program_status?: Actor["terminal_program_status"];
       effective_working_updated_at?: string | null;
       effective_active_task_id?: string | null;
       runtime_session_status?: string | null;
@@ -124,6 +130,7 @@ export interface GroupState {
       runtime_observation_error?: string;
     }>,
     groupId: string,
+    terminalProgramOnly?: boolean,
   ) => void;
   setGroupContext: (ctx: GroupContext | null) => void;
   setGroupSettings: (settings: GroupSettings | null) => void;
@@ -145,8 +152,13 @@ export interface GroupState {
   loadGroup: (groupId: string) => Promise<void>;
   warmGroup: (groupId: string) => Promise<void>;
   loadMoreHistory: (groupId?: string) => Promise<void | false>;
-  /** Resolves to false when the message and its neighbours could not be loaded. */
-  openChatWindow: (groupId: string, centerEventId: string) => Promise<boolean>;
+  /** False when the active request could not show the requested message. */
+  openChatWindow: (
+    groupId: string,
+    centerEventId: string,
+    options?: ChatWindowOptions,
+  ) => Promise<boolean>;
+  settleChatWindowPending: (groupId: string, requestId?: number) => void;
   loadMoreChatWindowAfter: (groupId: string) => Promise<void>;
   closeChatWindow: (groupId?: string) => void;
 }
@@ -171,6 +183,7 @@ export type GroupStoreAsyncActions = Pick<
   | "warmGroup"
   | "loadMoreHistory"
   | "openChatWindow"
+  | "settleChatWindowPending"
   | "loadMoreChatWindowAfter"
   | "closeChatWindow"
 >;

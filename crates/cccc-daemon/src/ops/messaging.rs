@@ -590,7 +590,7 @@ fn send_with_audience_policy(
     } else {
         let _ = actor_delivery::dispatch(home, &group, &event);
         if kind == "chat.message" && authority_by != "user" {
-            send_advisories = super::mail_advisory::send_advisories(&group, &event);
+            send_advisories = super::mail_advisory::send_advisories(home, &group, &event);
         }
     }
     if kind == "chat.message" {
@@ -606,7 +606,7 @@ fn send_with_audience_policy(
         }
         if !send_advisories.is_empty() {
             result["send_recipient_advisories"] = json!(send_advisories);
-            result["send_advisory"] = json!(super::mail_advisory::SEND_NOTE);
+            result["send_advisory"] = json!(super::mail_advisory::send_note(&send_advisories));
         }
         object(result)
     } else {
@@ -688,6 +688,7 @@ fn preflight_upload_reply(home: &HomeLayout, request: &DaemonRequest) -> OpResul
     }
     let target = find_event(home, &group.group_id, &reply_to)?;
     if target.data.contains_key("connect_message") {
+        reject_remote_reply_route(request)?;
         return super::connect_outbound::reply(home, request, &group, &target, &message_mode, true);
     }
     reject_retired_reply(home, &target)?;
@@ -722,6 +723,7 @@ fn preflight_upload_reply(home: &HomeLayout, request: &DaemonRequest) -> OpResul
     }
     let routed = routed_reply_recipients(&forwarded.args);
     if !routed.is_empty() {
+        reject_remote_reply_route(request)?;
         let destination = cross_group_reply_destination(home, &forwarded, &target, &routed)?;
         let mut cross_group = forwarded.clone();
         cross_group.args.remove("reply_to");
@@ -847,6 +849,7 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }
     let target = find_event(home, &group.group_id, &reply_to)?;
     if target.data.contains_key("connect_message") {
+        reject_remote_reply_route(request)?;
         return super::connect_outbound::reply(
             home,
             request,
@@ -891,6 +894,7 @@ fn reply(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     // send_cross_group instead of failing recipient resolution.
     let routed = routed_reply_recipients(&forwarded.args);
     if !routed.is_empty() {
+        reject_remote_reply_route(request)?;
         return reply_cross_group(home, &forwarded, &group, &target, &routed);
     }
     send_with_audience_policy(home, &forwarded, "chat.message", false, None, service_reply)
@@ -931,6 +935,25 @@ fn is_default_service_reply(
         ));
     }
     Ok(!uses_request_thread)
+}
+
+/// A session on another computer is admitted to one Group: a reply that would
+/// leave it, back to a Connect peer or to the local Group a message came from,
+/// is refused. The binding is set by the MCP router, never by the caller.
+fn reject_remote_reply_route(request: &DaemonRequest) -> Result<(), OpError> {
+    let remote = request
+        .args
+        .get("_cccc_native_binding")
+        .and_then(|binding| binding.get("source_id"))
+        .and_then(Value::as_str)
+        .is_some_and(cccc_core::session_nodes::is_remote_source);
+    if remote {
+        return Err(OpError::new(
+            "permission_denied",
+            "A session on another computer replies only within the Group it was added to",
+        ));
+    }
+    Ok(())
 }
 
 fn routed_reply_recipients(args: &Map<String, Value>) -> Vec<(String, String)> {
@@ -1092,6 +1115,8 @@ pub(super) fn reject_retired_reply(home: &HomeLayout, target: &Event) -> Result<
     Ok(())
 }
 
+pub(super) const REQUESTER_REMOVED_REASON: &str = "requester_removed";
+
 fn reply_request_cancel(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     let group = load(home, request)?;
     let source_event_id = required_arg(request, "source_event_id")?;
@@ -1136,17 +1161,26 @@ fn reply_request_cancel(home: &HomeLayout, request: &DaemonRequest) -> OpResult 
             "event":existing,"duplicate":true,"propagation":cancellation::propagate(home, &source, &existing)
         }));
     }
-    let event = append(
-        home,
-        &group.group_id,
-        "chat.reply_request.cancelled",
-        &by,
-        json!({"source_event_id":source_event_id})
-            .as_object()
-            .cloned()
-            .expect("reply cancellation data"),
-    )?;
+    let event =
+        append_local_reply_request_cancel(home, &group.group_id, &source_event_id, &by, None)?;
     object(json!({"event":event,"propagation":cancellation::propagate(home, &source, &event)}))
+}
+
+/// Append a local cancellation once the caller has checked authority and duplicates.
+pub(super) fn append_local_reply_request_cancel(
+    home: &HomeLayout,
+    group_id: &str,
+    source_event_id: &str,
+    by: &str,
+    removed_actor_id: Option<&str>,
+) -> Result<Event, OpError> {
+    let mut data = Map::new();
+    data.insert("source_event_id".into(), json!(source_event_id));
+    if let Some(actor_id) = removed_actor_id {
+        data.insert("reason".into(), json!(REQUESTER_REMOVED_REASON));
+        data.insert("actor_id".into(), json!(actor_id));
+    }
+    append(home, group_id, "chat.reply_request.cancelled", by, data)
 }
 
 fn message_deliver(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
@@ -1216,6 +1250,13 @@ fn message_deliver(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
             .iter()
             .find(|actor| actor.id == actor_id)
             .ok_or_else(|| OpError::new("unknown_actor", format!("unknown actor: {actor_id}")))?;
+        if let Some(retired) =
+            super::actor_runtime::retirement(home, &group.group_id, actor).map_err(OpError::io)?
+        {
+            let mut error = OpError::from(retired);
+            error.details.insert("actor_id".into(), json!(actor_id));
+            return Err(error);
+        }
         if !actor.enabled {
             let mut error =
                 OpError::new("delivery_blocked", format!("actor is stopped: {actor_id}"));

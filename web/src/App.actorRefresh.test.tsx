@@ -176,6 +176,16 @@ async function serveRequest(input: string | URL | Request, init?: RequestInit): 
   if (url.pathname === "/api/v1/usage/claude-limits") {
     return jsonResponse({ installed: false, accounts: [] });
   }
+  if (url.pathname === "/api/v1/usage/antigravity-limits") {
+    return jsonResponse({
+      configured: false,
+      observed_at: null,
+      plan_tier: null,
+      email: null,
+      model: null,
+      buckets: [],
+    });
+  }
   if (url.pathname === "/api/v1/chet/unattended") {
     return jsonResponse({ unattended: { enabled: false, since: null } });
   }

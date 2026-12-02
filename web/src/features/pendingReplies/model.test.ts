@@ -9,6 +9,7 @@ import {
   matchesSubmittedAnswer,
   parseQuestion,
   pendingReplyView,
+  questionDisplayParts,
   recordedOption,
   recordedQuestionText,
 } from "./model";
@@ -60,6 +61,28 @@ describe("pending user reply projection", () => {
         obligation_status: { user: { ...user, cancelled: true } },
       })?.state,
     ).toBe("withdrawn");
+    expect(
+      pendingReplyView(event, {
+        ...pending,
+        obligation_status: { user: { ...user, cancelled: true } },
+        user_request: {
+          question: "valid",
+          requester: "unavailable",
+          cancel_reason: "requester_removed",
+        },
+      }),
+    ).toEqual({ state: "withdrawn", question, cancelReason: "requester_removed" });
+    expect(
+      pendingReplyView(event, {
+        ...pending,
+        obligation_status: { user: { ...user, replied: true } },
+        user_request: {
+          question: "valid",
+          requester: "available",
+          cancel_reason: "requester_removed",
+        },
+      }),
+    ).toEqual({ state: "answered", question });
     expect(
       pendingReplyView(event, {
         ...pending,
@@ -126,6 +149,26 @@ describe("pending user reply projection", () => {
       "Context\n\nWhere?\n\nA. Here — Fast\nB. There\nRecommended: A — Fewer steps",
     );
     expect(text).not.toContain("Reply with");
+  });
+
+  it("shows a question repeated in its context only once", () => {
+    const ask = (context: string) => parseQuestion({ ...question, context })!;
+    expect(questionDisplayParts(ask("Where?"))).toEqual(["Where?"]);
+    expect(questionDisplayParts(ask("  Where?\n"))).toEqual(["Where?"]);
+    expect(questionDisplayParts(ask("Background.\n\nWhere?"))).toEqual(["Background.", "Where?"]);
+    // Blank lines before the repeated paragraph stay as written.
+    expect(questionDisplayParts(ask("Run:\n\n```\na\n\n\n  b\n```\n \nWhere?"))).toEqual([
+      "Run:\n\n```\na\n\n\n  b\n```",
+      "Where?",
+    ]);
+    expect(questionDisplayParts(ask("Where? Background."))).toEqual([
+      "Where? Background.",
+      "Where?",
+    ]);
+    expect(questionDisplayParts(parseQuestion({ v: 1, prompt: "Where?" })!)).toEqual(["Where?"]);
+    expect(recordedQuestionText(ask("Where?"), "Recommended")).toBe(
+      "Where?\n\nA. Here — Fast\nB. There\nRecommended: A — Fewer steps",
+    );
   });
 
   it("only accepts a reply that records the submitted answer and matching text", () => {
@@ -259,6 +302,16 @@ describe("answer receipt prefixes", () => {
     if (language === "en") {
       expect(`${selected}Third`).toBe("Selected C: Third");
       expect(`${other}Later`).toBe("Other: Later");
+    }
+    for (const key of [
+      "pendingReply.requesterRemoved",
+      "pendingReply.closeRequest",
+      "pendingReply.closing",
+      "pendingReply.closeFailed",
+    ]) {
+      const text = String(i18n.t(key));
+      expect(text).not.toBe(key);
+      expect(text.trim().length).toBeGreaterThan(0);
     }
   });
 });

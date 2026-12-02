@@ -10,12 +10,18 @@ pub(super) fn ready(home: &HomeLayout, request: &DaemonRequest) -> OpResult {
     }
     let (group, actor) = ids(request)?;
     let generation = required_arg(request, "generation")?;
-    if let Err(error) = load_pty_target(home, &group, &actor) {
-        return Err(if error.code == "not_pty_actor" {
+    let doc = load_pty_target(home, &group, &actor).map_err(|error| {
+        if error.code == "not_pty_actor" {
             stale_startup_input()
         } else {
             error
-        });
+        }
+    })?;
+    if let Some(member) = cccc_core::actors::find(&doc, &actor)
+        && let Some(retired) =
+            crate::ops::actor_runtime::retirement(home, &group, member).map_err(OpError::io)?
+    {
+        return Err(retired.into());
     }
     match cccc_runtime::release_startup_input(&group, &actor, &generation) {
         Ok(true) => object(json!({"released":true})),
@@ -49,7 +55,13 @@ pub(super) fn attachment_status(request: &DaemonRequest) -> OpResult {
         .unwrap_or(0);
     let writable = cccc_runtime::attachment_writable(&group_id, &actor_id, attachment_id)
         .map_err(runtime_error)?;
-    object(json!({"terminal_writable": writable}))
+    let mut status = json!({"terminal_writable": writable});
+    // Every attachment shows the PTY at the writer's size, so viewers read it here.
+    if let Ok((cols, rows)) = cccc_runtime::terminal_size(&group_id, &actor_id) {
+        status["cols"] = json!(cols);
+        status["rows"] = json!(rows);
+    }
+    object(status)
 }
 
 pub(super) fn write(_home: &HomeLayout, request: &DaemonRequest) -> OpResult {

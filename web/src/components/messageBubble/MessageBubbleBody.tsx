@@ -23,6 +23,7 @@ export function MessageBubbleBody({
   voiceDocumentRefs,
   taskRefs,
   taskById,
+  foreignCopy,
   insight,
   blobAttachments,
   blobGroupId,
@@ -43,6 +44,7 @@ export function MessageBubbleBody({
   voiceDocumentRefs: VoiceDocumentMessageRef[];
   taskRefs: TaskMessageRef[];
   taskById: Map<string, Task>;
+  foreignCopy?: boolean;
   insight: string;
   blobAttachments: Array<{
     kind: string;
@@ -67,7 +69,9 @@ export function MessageBubbleBody({
 }) {
   const { t } = useTranslation("chat");
   const supportingSectionClass = classNames(
-    "mt-3 border-t pt-3",
+    // A section that opens the body sits right under the message head: a rule there
+    // would read as the divider between messages, so only later sections draw it.
+    "mt-3 border-t pt-3 first:mt-0 first:border-t-0 first:pt-0",
     "border-[var(--glass-border-subtle)]",
   );
   return (
@@ -87,6 +91,7 @@ export function MessageBubbleBody({
         voiceDocumentRefs={voiceDocumentRefs}
         taskRefs={taskRefs}
         taskById={taskById}
+        foreignCopy={foreignCopy}
         sectionClassName={supportingSectionClass}
         onOpenPresentationRef={onOpenPresentationRef}
         onOpenTaskRef={onOpenTaskRef}

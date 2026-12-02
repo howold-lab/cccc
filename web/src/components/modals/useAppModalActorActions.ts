@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import {
   type Actor,
+  type ActorAvatarBadge,
   type ActorProfile,
   isWebModelRuntime,
   RUNTIME_INFO,
@@ -11,8 +12,10 @@ import {
 } from "../../types";
 import * as api from "../../services/api";
 import { useGroupStore, useUIStore } from "../../stores";
+import { sameAvatarBadge } from "../../utils/actorAvatarBadge";
 import { actorProfileIdentityKey, actorProfileMatchesRef } from "../../utils/actorProfiles";
 import { actorGenerationIdentity } from "../../utils/actorIdentity";
+import { formatDaemonError } from "../../utils/daemonErrorText";
 import {
   joinRuntimeSentences,
   runtimeSwitchErrorMessage,
@@ -34,7 +37,7 @@ import {
   applyActorSecretSaveChanges,
   type ActorSecretSaveChanges,
 } from "./actorSecretManagerModel";
-import { formatRuntimeCommand } from "./runtimeProfileControlsModel";
+import { commandOverrideForRuntime, formatRuntimeCommand } from "./runtimeProfileControlsModel";
 import { revealRuntimeConfirmation } from "../../hooks/runtimeConfirmation";
 import { noticeRuntimeSessionReplaced } from "../../hooks/runtimeSessionReplacedNotice";
 
@@ -308,9 +311,12 @@ export function useAppModalActorActions(args: {
     if (grokBotUrl !== undefined && !isGrokBotUrl(grokBotUrl)) {
       throw new Error(t("settings:grokActor.invalidUrl"));
     }
+    const nextRuntimeMode = supportsAcpMode(nextRuntime)
+      ? payload.runtimeMode || "default"
+      : "default";
     const nextCommand = isWebModelRuntime(nextRuntime)
       ? currentCommand
-      : String(editActorCommand || "").trim();
+      : commandOverrideForRuntime(nextRuntime, nextRuntimeMode, editActorCommand);
     const nextTitle = String(editActorTitle || "").trim();
     const currentDefaultScopeKey = savedActor.default_scope_key || "";
     const nextDefaultScopeKey = savedActor.external_session_id
@@ -321,9 +327,6 @@ export function useAppModalActorActions(args: {
       ? normalizeCapabilityIdList(payload.capabilityAutoload)
       : [];
 
-    const nextRuntimeMode = supportsAcpMode(nextRuntime)
-      ? payload.runtimeMode || "default"
-      : "default";
     const runtimeModeChanged =
       mode === "custom" && nextRuntimeMode !== (savedActor.runtime_mode || "default");
     const runtimeChanged =
@@ -388,10 +391,10 @@ export function useAppModalActorActions(args: {
     const isCurrentEdit = () =>
       editActorVisitRef.current === visit &&
       useGroupStore.getState().selectedGroupId === targetGroupId;
-    const actorUpdateError = (error: { code: string; message: string }) =>
-      error.code === "actor_browser_busy" || error.code === "delivery_unresolved"
-        ? runtimeSwitchErrorMessage(error, (key) => t(key))
-        : error.message;
+    const formatActorUpdateError = (error: { code: string; message: string }) =>
+      error.code === "delivery_unresolved"
+        ? `${error.code}: ${runtimeSwitchErrorMessage(error, (key) => t(key))}`
+        : formatDaemonError(error);
     setBusy("actor-update");
     try {
       if (payload.runtimeSwitch) {
@@ -515,7 +518,7 @@ export function useAppModalActorActions(args: {
           },
         );
         if (!convertResp.ok) {
-          throw new Error(`${convertResp.error.code}: ${actorUpdateError(convertResp.error)}`);
+          throw new Error(formatActorUpdateError(convertResp.error));
         }
         confirmationResult = convertResp.result;
         const updated =
@@ -549,7 +552,7 @@ export function useAppModalActorActions(args: {
             },
           );
           if (!profileResp.ok) {
-            throw new Error(`${profileResp.error.code}: ${actorUpdateError(profileResp.error)}`);
+            throw new Error(formatActorUpdateError(profileResp.error));
           }
           confirmationResult = profileResp.result;
           const updated =
@@ -593,7 +596,7 @@ export function useAppModalActorActions(args: {
             },
           );
           if (!customResp.ok) {
-            throw new Error(`${customResp.error.code}: ${actorUpdateError(customResp.error)}`);
+            throw new Error(formatActorUpdateError(customResp.error));
           }
           confirmationResult = customResp.result;
           const updated =
@@ -619,7 +622,7 @@ export function useAppModalActorActions(args: {
           clear,
         );
         if (!envResp.ok) {
-          throw new Error(`${envResp.error.code}: ${envResp.error.message}`);
+          throw new Error(formatDaemonError(envResp.error));
         }
         if (isCurrentEdit()) payload.onSecretsSaved?.(envResp.result.keys);
       }
@@ -639,7 +642,7 @@ export function useAppModalActorActions(args: {
 
       if (grokBotUrl !== undefined) {
         const bindResp = await api.bindGrokBot(targetGroupId, actorId, grokBotUrl);
-        if (!bindResp.ok) throw new Error(`${bindResp.error.code}: ${bindResp.error.message}`);
+        if (!bindResp.ok) throw new Error(formatDaemonError(bindResp.error));
       }
 
       if (options.restart) {
@@ -648,7 +651,7 @@ export function useAppModalActorActions(args: {
             ? await api.startActor(targetGroupId, actorId)
             : await api.restartActor(targetGroupId, actorId);
         if (!restartResp.ok) {
-          throw new Error(`${restartResp.error.code}: ${restartResp.error.message}`);
+          throw new Error(formatDaemonError(restartResp.error));
         }
         confirmationResult = restartResp.result;
         noticeRuntimeSessionReplaced(String(editingActor.title || actorId), restartResp.result);
@@ -713,7 +716,7 @@ export function useAppModalActorActions(args: {
       const title = editActorTitle.trim();
       if (title !== (editingActor.title || "").trim()) {
         const response = await api.updateActor(groupId, actorId, undefined, undefined, title);
-        if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
+        if (!response.ok) throw new Error(formatDaemonError(response.error));
         if (response.result.actor && isCurrentEdit())
           setEditingActor(
             api.actorWithAvatar(groupId, { ...response.result.actor, role: editingActor.role }),
@@ -732,6 +735,26 @@ export function useAppModalActorActions(args: {
       }
       await refreshActors(groupId);
       if (isCurrentEdit()) setEditingActor(null);
+    } finally {
+      if (useUIStore.getState().busy === "actor-update") setBusy("");
+    }
+  };
+
+  // The daemon accepts this only while the whole Group is stopped. The open draft is kept;
+  // only the role shown in the editor changes, and the member order comes from the refresh.
+  const handleSetEditActorForeman = async () => {
+    if (!selectedGroupId || !editingActor) return;
+    const groupId = selectedGroupId;
+    const actor = editingActor;
+    const visit = editActorVisitRef.current;
+    const isCurrentEdit = () =>
+      editActorVisitRef.current === visit && useGroupStore.getState().selectedGroupId === groupId;
+    setBusy("actor-update");
+    try {
+      const response = await api.setGroupForeman(groupId, actor.id);
+      if (!response.ok) throw new Error(formatDaemonError(response.error));
+      if (isCurrentEdit()) setEditingActor({ ...actor, role: "foreman" });
+      await refreshActors(groupId);
     } finally {
       if (useUIStore.getState().busy === "actor-update") setBusy("");
     }
@@ -757,11 +780,13 @@ export function useAppModalActorActions(args: {
     // secret edits belong to the open draft.
     if (
       editingActor.avatar_url !== latest.avatar_url ||
+      !sameAvatarBadge(editingActor.avatar_badge, latest.avatar_badge) ||
       editingActor.has_custom_avatar !== latest.has_custom_avatar
     ) {
       setEditingActor({
         ...editingActor,
         avatar_url: latest.avatar_url,
+        avatar_badge: latest.avatar_badge,
         has_custom_avatar: latest.has_custom_avatar,
       });
     }
@@ -783,12 +808,12 @@ export function useAppModalActorActions(args: {
       editProfileSaveRef.current = null;
     }
     const profileRuntime = savedActor ? String(editingActor.runtime || "codex") : editActorRuntime;
-    const profileCommand = savedActor
-      ? formatRuntimeCommand(editingActor.command)
-      : editActorCommand;
     const profileMode = savedActor
       ? editingActor.runtime_mode || "default"
       : runtimeMode || "default";
+    const profileCommand = savedActor
+      ? formatRuntimeCommand(editingActor.command)
+      : commandOverrideForRuntime(profileRuntime, profileMode, editActorCommand);
     const profileCapabilities = savedActor
       ? editingActor.capability_autoload || []
       : parseCapabilityIdInput(editActorCapabilityAutoloadText);
@@ -806,7 +831,7 @@ export function useAppModalActorActions(args: {
           name: name.trim(),
           runtime: profileRuntime,
           ...(supportsAcpMode(profileRuntime) ? { runtime_mode: profileMode } : {}),
-          command: isWebModelRuntime(profileRuntime) ? "" : profileCommand.trim(),
+          command: isWebModelRuntime(profileRuntime) ? "" : profileCommand,
           submit: String(editingActor.submit || "enter"),
           env: {},
           capability_defaults: {
@@ -818,7 +843,7 @@ export function useAppModalActorActions(args: {
         editProfileSaveRef.current?.profile.revision,
       );
       if (!resp.ok) {
-        showError(`${resp.error.code}: ${resp.error.message}`);
+        showError(formatDaemonError(resp.error));
         return;
       }
       const profileId = String(resp.result?.profile?.id || "").trim();
@@ -842,7 +867,7 @@ export function useAppModalActorActions(args: {
             : undefined,
         );
         if (!copyResp.ok) {
-          showError(`${copyResp.error.code}: ${copyResp.error.message}`);
+          showError(formatDaemonError(copyResp.error));
           return;
         }
         if (editProfileSaveRef.current) editProfileSaveRef.current.copied = true;
@@ -860,7 +885,7 @@ export function useAppModalActorActions(args: {
           secrets.clear,
         );
         if (!secretResp.ok) {
-          showError(`${secretResp.error.code}: ${secretResp.error.message}`);
+          showError(formatDaemonError(secretResp.error));
           return;
         }
       }
@@ -959,6 +984,7 @@ export function useAppModalActorActions(args: {
     runtimeMode?: "default" | "acp",
     defaultScopeKey = "",
     environment?: ActorSecretSaveChanges,
+    avatarBadge?: ActorAvatarBadge | null,
   ): Promise<boolean> => {
     if (!selectedGroupId) return false;
     const creationGroupId = selectedGroupId;
@@ -1014,15 +1040,17 @@ export function useAppModalActorActions(args: {
               profileOwner: String(selectedProfile?.owner_id || "").trim() || undefined,
               capabilityAutoload,
               defaultScopeKey,
+              ...(!avatarFile && avatarBadge ? { avatarBadge } : {}),
             }
           : {
               capabilityAutoload,
               defaultScopeKey,
               ...(supportsAcpMode(newActorRuntime) ? { runtimeMode } : {}),
+              ...(!avatarFile && avatarBadge ? { avatarBadge } : {}),
             },
       );
       if (!resp.ok) {
-        setAddActorError(resp.error?.message || t("failedToAddAgent"));
+        setAddActorError(formatDaemonError(resp.error) || t("failedToAddAgent"));
         return false;
       }
 
@@ -1052,7 +1080,7 @@ export function useAppModalActorActions(args: {
         const avatarResp = await api.uploadActorAvatar(selectedGroupId, createdActorId, avatarFile);
         if (!avatarResp.ok) {
           postCreateErrors.push(
-            `${t("avatarTitle")}: ${avatarResp.error?.message || t("avatarUploadFailed")}`,
+            `${t("avatarTitle")}: ${formatDaemonError(avatarResp.error, t("avatarUploadFailed"))}`,
           );
         }
       }
@@ -1128,7 +1156,7 @@ export function useAppModalActorActions(args: {
         newProfileSaveRef.current?.revision,
       );
       if (!resp.ok) {
-        setAddActorError(resp.error?.message || t("failedToSaveActorProfile"));
+        setAddActorError(formatDaemonError(resp.error) || t("failedToSaveActorProfile"));
         return;
       }
       const profileId = String(resp.result?.profile?.id || "").trim();
@@ -1138,7 +1166,7 @@ export function useAppModalActorActions(args: {
         if (hasSecrets) {
           const secretResp = await api.updateActorProfilePrivateEnv(profileId, setVars, [], false);
           if (!secretResp.ok) {
-            setAddActorError(secretResp.error?.message || t("failedToSaveActorProfile"));
+            setAddActorError(formatDaemonError(secretResp.error) || t("failedToSaveActorProfile"));
             return;
           }
         }
@@ -1180,6 +1208,7 @@ export function useAppModalActorActions(args: {
     handleSaveEditActorOnly,
     handleSaveEditActorAndRestart,
     handleSaveEditActorBasics,
+    handleSetEditActorForeman,
     handleSaveEditActorAsProfile,
     handleAddActor,
     handleSaveNewActorAsProfile,

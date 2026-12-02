@@ -25,6 +25,8 @@ import { resolveInitialChatScroll } from "./chatScrollFocus";
 import { matchesChatFilters } from "./chatMessageFilters";
 import { useChatSenderHistory } from "./useChatSenderHistory";
 import { usePendingPages } from "../../features/pendingReplies/usePendingPages";
+import { collectTaskConversation } from "../../features/taskView/taskConversationModel";
+import { useTaskConversation } from "../../features/taskView/useTaskConversation";
 import { usePinnedMessages } from "../../features/pins/usePinnedMessages";
 
 const EMPTY_SENDERS: readonly string[] = [];
@@ -34,18 +36,25 @@ type ChatEmptyState = "ready" | "hydrating" | "business_empty" | "filtered_empty
 
 export function useChatMessageView(input: {
   selectedGroupId: string;
-  liveJump: { groupId: string; eventId: string; requestId: number } | null;
+  liveJump: {
+    groupId: string;
+    eventId: string;
+    requestId: number;
+    filter: ReturnType<typeof getChatSession>["chatFilter"];
+    highlight?: false;
+  } | null;
   events: LedgerEvent[];
   streamingEvents: LedgerEvent[];
   outboxEntries: Pick<OutboxEntry, "localId" | "event">[];
   chatWindow: GroupChatBucket["chatWindow"];
   chatFilter: ReturnType<typeof getChatSession>["chatFilter"];
   senders?: readonly string[];
+  /** The task whose conversation replaces the full one; empty shows the full conversation. */
+  taskId?: string;
   scrollSnapshot: ReturnType<typeof getChatSession>["scrollSnapshot"];
   hasLoadedTail: boolean;
   hasMoreHistory: boolean;
   isLoadingHistory: boolean;
-  isChatWindowLoading: boolean;
   groupDoc: GroupDoc | null;
   groupContext: unknown;
   groupSettings: unknown;
@@ -56,32 +65,44 @@ export function useChatMessageView(input: {
   const inChatWindow =
     !!input.chatWindow &&
     String(input.chatWindow.groupId || "") === String(input.selectedGroupId || "");
+  // A task's conversation takes the place of the filters while it is open.
+  const taskId = inChatWindow ? "" : String(input.taskId || "").trim();
+  const task = useTaskConversation(input.selectedGroupId, taskId);
   const pending = usePendingPages(
     input.selectedGroupId,
-    input.chatFilter === "pending_user" && !inChatWindow,
+    input.chatFilter === "pending_user" && !inChatWindow && !taskId,
   );
   const pinned = usePinnedMessages(
     input.selectedGroupId,
-    input.chatFilter === "pinned" && !inChatWindow,
+    input.chatFilter === "pinned" && !inChatWindow && !taskId,
   );
-  // Waiting for you and Pinned are server projections; they filter by sender themselves.
-  const projection = pending.active || pinned.active;
+  // Attachments lists its own rows, read from the server, in place of the conversation list.
+  const attachmentsActive = input.chatFilter === "attachments" && !inChatWindow && !taskId;
+  // Waiting for you, Pinned and Attachments are server projections; they filter by sender
+  // themselves.
+  const projection = pending.active || pinned.active || task.active || attachmentsActive;
   const senderHistory = useChatSenderHistory(
     input.selectedGroupId,
     projection ? EMPTY_SENDERS : senders,
   );
   const conversationEvents = senders.length === 0 ? input.events : senderHistory.events;
+  // A jump lands in All, or in User-related when that view shows the message.
   const liveJump =
     !inChatWindow &&
     input.liveJump?.groupId === input.selectedGroupId &&
-    input.chatFilter === "all" &&
-    !senders.length
+    input.liveJump.filter === input.chatFilter &&
+    (input.chatFilter === "all" || input.chatFilter === "user") &&
+    !senders.length &&
+    !taskId
       ? input.liveJump
       : null;
+  // Each landing opens its own window, also on the message the window already shows.
   const viewKey =
     inChatWindow && input.chatWindow
-      ? `${input.selectedGroupId}:window:${input.chatWindow.centerEventId}`
-      : `${input.selectedGroupId}:live:${input.chatFilter}:${JSON.stringify(senders)}${liveJump ? `:jump:${liveJump.requestId}` : ""}`;
+      ? `${input.selectedGroupId}:window:${input.chatWindow.centerEventId}${input.chatWindow.landing !== undefined ? `:${input.chatWindow.landing}` : ""}`
+      : taskId
+        ? `${input.selectedGroupId}:task:${taskId}`
+        : `${input.selectedGroupId}:live:${input.chatFilter}:${JSON.stringify(senders)}${liveJump ? `:jump:${liveJump.requestId}` : ""}`;
   const orderState = useMemo(
     () => ({ viewKey, map: new Map<string, number>(), next: 0 }),
     [viewKey],
@@ -95,9 +116,13 @@ export function useChatMessageView(input: {
     return dropOrphanQueuedPlaceholders(canonical, collapseActorStreamingPlaceholders(streams));
   }, [input.events, input.streamingEvents]);
 
-  const unfilteredLiveChatMessages = useMemo(
+  const unfilteredLiveEvents = useMemo(
     () => buildUnfilteredLiveChatMessages(input.events, input.outboxEntries, orderState),
     [input.events, input.outboxEntries, orderState],
+  );
+  const unfilteredLiveChatMessages = useMemo(
+    () => unfilteredLiveEvents.map(toVisibleConversationEvent),
+    [unfilteredLiveEvents],
   );
 
   const liveChatMessages = useMemo(() => {
@@ -139,12 +164,27 @@ export function useChatMessageView(input: {
   }, [inChatWindow, input.chatWindow, liveChatMessages]);
   // Pending requests and pins are server projections over the complete ledger, not the
   // locally loaded tail. Keep closed or unpinned rows until the user leaves the view.
+  // The task's messages come from the server search over the whole history and from the
+  // loaded conversation, so one sent or received while the view is open joins it at once.
+  const taskConversation = useMemo(
+    () => (task.active ? collectTaskConversation(task.events, unfilteredLiveEvents, taskId) : null),
+    [task.active, task.events, taskId, unfilteredLiveEvents],
+  );
   const displayedMessages = useMemo(() => {
+    if (taskConversation) return taskConversation.events.map(toVisibleConversationEvent);
     const projected = pending.active ? pending.events : pinned.active ? pinned.events : null;
     return projected
       ? projected.filter((event) => !senders.length || senders.includes(event.by ?? ""))
       : chatMessages;
-  }, [pending.active, pending.events, pinned.active, pinned.events, senders, chatMessages]);
+  }, [
+    taskConversation,
+    pending.active,
+    pending.events,
+    pinned.active,
+    pinned.events,
+    senders,
+    chatMessages,
+  ]);
 
   const hasAnyChatMessages = useMemo(
     () =>
@@ -186,19 +226,22 @@ export function useChatMessageView(input: {
     hasLoadedTail: senders.length === 0 ? input.hasLoadedTail : senderHistory.loaded,
     hasMoreHistory: senders.length === 0 ? input.hasMoreHistory : senderHistory.hasMore,
     isLoadingHistory: senders.length === 0 ? input.isLoadingHistory : senderHistory.loading,
-    isChatWindowLoading: input.isChatWindowLoading,
   });
-  const effectiveIsLoadingHistory = pending.active
-    ? pending.loading
-    : pinned.active
-      ? pinned.loading
-      : historyState.isLoadingHistory;
+  const effectiveIsLoadingHistory = task.active
+    ? task.loading
+    : pending.active
+      ? pending.loading
+      : pinned.active
+        ? pinned.loading
+        : historyState.isLoadingHistory;
   // All pins arrive in one read.
-  const effectiveHasMoreHistory = pending.active
-    ? pending.hasMore
-    : pinned.active
-      ? false
-      : historyState.hasMoreHistory;
+  const effectiveHasMoreHistory = task.active
+    ? false
+    : pending.active
+      ? pending.hasMore
+      : pinned.active
+        ? false
+        : historyState.hasMoreHistory;
   const hydratedDoc =
     !!input.groupDoc &&
     input.groupDoc.group_id === input.selectedGroupId &&
@@ -208,26 +251,31 @@ export function useChatMessageView(input: {
     !!input.selectedGroupId &&
     (input.actors.length > 0 || input.groupContext !== null || input.groupSettings !== null);
   const emptyState: ChatEmptyState =
-    displayedMessages.length > 0
+    // The Attachments list says itself when it is loading or empty.
+    displayedMessages.length > 0 || attachmentsActive
       ? "ready"
-      : pending.active
-        ? !pending.loaded && !pending.error
+      : task.active
+        ? !task.loaded && !task.error
           ? "hydrating"
           : "filtered_empty"
-        : pinned.active
-          ? !pinned.loaded && !pinned.error
+        : pending.active
+          ? !pending.loaded && !pending.error
             ? "hydrating"
             : "filtered_empty"
-          : !input.selectedGroupId
-            ? "business_empty"
-            : historyState.isFilteredEmpty
-              ? "filtered_empty"
-              : effectiveIsLoadingHistory ||
-                  effectiveHasMoreHistory ||
-                  !hydratedDoc ||
-                  (input.needsActors && !settledActors)
-                ? "hydrating"
-                : "business_empty";
+          : pinned.active
+            ? !pinned.loaded && !pinned.error
+              ? "hydrating"
+              : "filtered_empty"
+            : !input.selectedGroupId
+              ? "business_empty"
+              : historyState.isFilteredEmpty
+                ? "filtered_empty"
+                : effectiveIsLoadingHistory ||
+                    effectiveHasMoreHistory ||
+                    !hydratedDoc ||
+                    (input.needsActors && !settledActors)
+                  ? "hydrating"
+                  : "business_empty";
 
   const centerEventId = inChatWindow ? input.chatWindow?.centerEventId : undefined;
   return {
@@ -241,12 +289,16 @@ export function useChatMessageView(input: {
     // A jump opens at the reading top, never at another view's saved place.
     chatInitialScrollAnchorOffsetPx: liveJump ? undefined : initialScroll.anchorOffsetPx,
     chatInitialScrollOffsetPx: initialScroll.scrollOffsetPx,
-    chatInitialScrollHighlight: !!liveJump || initialScroll.highlight === true,
+    chatInitialScrollHighlight: liveJump
+      ? liveJump.highlight !== false
+      : initialScroll.highlight === true,
     liveJumpActive: !!liveJump,
     chatWindowProps:
       inChatWindow && input.chatWindow
         ? {
             centerEventId: input.chatWindow.centerEventId,
+            mode: input.chatWindow.mode ?? "peek",
+            landing: input.chatWindow.landing,
             hasMoreBefore: input.chatWindow.hasMoreBefore,
             hasMoreAfter: input.chatWindow.hasMoreAfter,
             isLoadingAfter: input.chatWindow.isLoadingAfter === true,
@@ -254,7 +306,8 @@ export function useChatMessageView(input: {
           }
         : null,
     chatInitialScrollTargetId: centerEventId,
-    chatHighlightEventId: centerEventId,
+    // A window put back as it was, as on leaving search, does not flash its message again.
+    chatHighlightEventId: input.chatWindow?.highlight === false ? undefined : centerEventId,
     effectiveIsLoadingHistory,
     effectiveHasMoreHistory,
     chatEmptyState: emptyState,
@@ -264,6 +317,7 @@ export function useChatMessageView(input: {
     // The projection itself read cleanly and holds no rows, whatever the sender filter shows.
     pendingEmpty: pending.active && pending.loaded && !pending.error && pending.events.length === 0,
     pinnedActive: pinned.active,
+    attachmentsActive,
     pinnedError: pinned.active && pinned.error,
     pinnedUnavailable: pinned.active ? pinned.unavailable : EMPTY_IDS,
     retryPinned: pinned.refresh,
@@ -271,5 +325,11 @@ export function useChatMessageView(input: {
     pendingDaemonUnsupported: pending.active && pending.error && pending.daemonUnsupported,
     loadPendingPage: pending.loadMore,
     retryPendingPage: pending.refresh,
+    taskViewActive: task.active,
+    taskViewLoading: task.active && task.loading,
+    taskViewError: task.active && task.error,
+    taskViewTruncated: task.active && task.truncated,
+    taskViewContextIncomplete: !!taskConversation?.contextIncomplete,
+    retryTaskView: task.refresh,
   };
 }

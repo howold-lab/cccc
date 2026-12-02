@@ -1,9 +1,14 @@
-import { groupSidebarRowClass } from "./groupSidebarModel";
-import { ConnectLinkIcon, GroupArchiveIcon, GroupArchiveRestoreIcon } from "../Icons";
-import { GroupConnectionBadge } from "../../features/connect/GroupConnectionBadge";
+import { useTranslation } from "react-i18next";
+import {
+  formatSidebarGroupTooltip,
+  groupSidebarButtonClass,
+  groupSidebarRowClass,
+} from "./groupSidebarModel";
+import { GroupArchiveIcon, GroupArchiveRestoreIcon } from "../Icons";
+import { useGroupConnectionMenuItem } from "../../features/connect/groupConnectionMenuItem";
 import type { GroupConnectionCount } from "../../features/connect/protocol";
 import { GroupMeta } from "../../types";
-import { getGroupStatusFromSource } from "../../utils/groupStatus";
+import { GROUP_STATUS_LABEL_KEYS, getGroupStatusFromSource } from "../../utils/groupStatus";
 import { classNames } from "../../utils/classNames";
 import { GroupItemMenuTrigger } from "./GroupItemMenuTrigger";
 import { useGroupMenu, type GroupMenuActionItem } from "./useGroupMenu";
@@ -49,17 +54,14 @@ export function GroupSidebarItem({
 }: GroupSidebarItemProps) {
   const gid = String(group.group_id || "");
   const collapsedLabel = usePendingGroupLabel(gid, group.title || gid);
+  const connectionItems = useGroupConnectionMenuItem(
+    connectionsLabel,
+    connection,
+    onOpenConnections,
+  );
   const menu = useGroupMenu(menuAriaLabel || menuActionLabel || "", [
     ...(runActions ?? []),
-    ...(onOpenConnections && connectionsLabel
-      ? [
-          {
-            label: connectionsLabel,
-            icon: <ConnectLinkIcon size={15} />,
-            onClick: onOpenConnections,
-          },
-        ]
-      : []),
+    ...connectionItems,
     ...(onMenuAction && menuActionLabel
       ? [
           {
@@ -75,26 +77,32 @@ export function GroupSidebarItem({
       : []),
     ...(trailingActions ?? []),
   ]);
+  const { t } = useTranslation("layout");
   const status = getGroupStatusFromSource(group);
+  const groupTitle = group.title || gid;
+  const rowTitle = formatSidebarGroupTooltip(groupTitle, t(GROUP_STATUS_LABEL_KEYS[status.key]));
 
   if (isCollapsed) {
-    const initial = (group.title || gid).charAt(0).toUpperCase();
+    const initial = groupTitle.charAt(0).toUpperCase();
     return (
       <button
+        data-sidebar-group-row="collapsed"
+        data-sidebar-group-status={status.key}
         className={classNames(
           "w-11 h-11 rounded-xl flex items-center justify-center transition-all relative",
-          isActive ? "glass-group-item-active" : "glass-group-item hover:scale-105",
+          isActive ? "glass-group-item-active" : "glass-group-item",
         )}
         onClick={onSelect}
         onMouseEnter={onWarm}
         onFocus={onWarm}
-        title={group.title || gid}
+        title={rowTitle}
         aria-label={collapsedLabel}
       >
         {isActive && (
           <span className="absolute left-0 top-3 bottom-3 w-0.75 rounded-r bg-[rgb(35,36,37)] dark:bg-white animate-in slide-in-from-left-1 duration-200" />
         )}
         <span
+          data-sidebar-group-name=""
           className={classNames(
             "text-sm font-semibold",
             isActive
@@ -104,11 +112,7 @@ export function GroupSidebarItem({
         >
           {initial}
         </span>
-        <GroupStatusIndicator
-          status={status}
-          className="absolute -bottom-0.5 -right-0.5 ring-2 ring-[var(--color-bg-primary)]"
-        />
-        <GroupPendingIndicator groupId={gid} groupName={group.title || gid} collapsed />
+        <GroupPendingIndicator groupId={gid} groupName={groupTitle} collapsed />
       </button>
     );
   }
@@ -116,6 +120,8 @@ export function GroupSidebarItem({
   return (
     <div className="group/item relative">
       <div
+        data-sidebar-group-row=""
+        data-sidebar-group-status={status.key}
         className={classNames(
           groupSidebarRowClass,
           isActive ? "glass-group-item-active" : "glass-group-item",
@@ -127,7 +133,8 @@ export function GroupSidebarItem({
           type="button"
           role="button"
           aria-current={isActive ? "page" : undefined}
-          className="flex-1 min-w-0 min-h-[44px] md:min-h-8 pointer-coarse:min-h-[44px] flex items-center justify-between gap-2 text-left"
+          title={rowTitle}
+          className={groupSidebarButtonClass}
           onClick={onSelect}
           onKeyDown={menu.onKeyDown}
           onMouseEnter={onWarm}
@@ -138,15 +145,16 @@ export function GroupSidebarItem({
             <span className="flex min-w-0 flex-1 flex-col py-0.5">
               <span className="flex min-w-0 items-baseline gap-2">
                 <span
+                  data-group-row-name=""
                   className={classNames(
                     "min-w-0 flex-1 text-sm truncate",
                     isActive
                       ? "font-semibold text-[rgb(35,36,37)] dark:text-white"
                       : "font-normal text-[var(--color-text-primary)] group-hover/item:text-[var(--color-text-primary)]",
                   )}
-                  title={group.title || gid}
+                  title={rowTitle}
                 >
-                  {group.title || gid}
+                  {groupTitle}
                 </span>
                 {isArchived ? null : <GroupLatestAge groupId={gid} />}
               </span>
@@ -155,22 +163,25 @@ export function GroupSidebarItem({
           </div>
         </button>
 
-        <GroupPendingIndicator groupId={gid} groupName={group.title || gid} />
-        {connection?.count && onOpenConnections ? (
-          <div className="flex w-[44px] shrink-0 justify-end">
-            <GroupConnectionBadge connection={connection} onClick={onOpenConnections} compact />
-          </div>
-        ) : null}
-        {menu.available && (
-          <div className="flex w-8 shrink-0 justify-end pointer-coarse:w-[44px]">
+        {/* Render the pending slot only when a badge is present so rows keep full width for
+            the Group name. The connection count stays in the menu. */}
+        <div
+          data-group-pending-slot=""
+          className="flex shrink-0 items-center justify-end empty:hidden"
+        >
+          <GroupPendingIndicator groupId={gid} groupName={groupTitle} />
+        </div>
+        <div className="flex w-8 shrink-0 justify-end pointer-coarse:w-[44px]">
+          {menu.available && (
             <GroupItemMenuTrigger
+              touchTarget
               isActive={isActive}
               label={menuAriaLabel || menuActionLabel || connectionsLabel || ""}
               open={menu.open}
               onToggle={menu.toggle}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
       {menu.menu}
     </div>

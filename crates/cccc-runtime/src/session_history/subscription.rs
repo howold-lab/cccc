@@ -1,5 +1,6 @@
 use crate::RuntimeError;
 use crate::output::RawHistoryPage;
+use crate::terminal_program_status::TerminalProgramObservation;
 use crate::terminal_snapshot::TerminalSnapshot;
 use tokio::sync::watch;
 
@@ -9,6 +10,7 @@ use super::SessionHistory;
 pub(crate) struct OutputState {
     pub(crate) end_cursor: u64,
     pub(crate) closed: bool,
+    pub(crate) program_status: TerminalProgramObservation,
 }
 
 pub(crate) struct HistorySubscription {
@@ -41,6 +43,12 @@ impl SessionHistory {
             InitialHistory::Replay(requested)
         };
         Ok(HistorySubscription { initial, changes })
+    }
+
+    /// The size the PTY and its screen model currently have.
+    pub(crate) fn terminal_size(&self) -> Result<(u16, u16), RuntimeError> {
+        let state = self.state.lock().map_err(|_| RuntimeError::Poisoned)?;
+        Ok(state.terminal.size())
     }
 
     pub(crate) fn resize_terminal_with(

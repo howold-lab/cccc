@@ -1,15 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Maximize, Minus, Plus } from "lucide-react";
+import { horizontalSwipeStep } from "../../utils/horizontalSwipeStep";
 import { LcdIcon } from "../Icons";
 import { buttonVariants } from "../ui/button-variants";
 
 // Only static graphics belong here. PDF and interactive browser surfaces own their input.
-type Graphic =
+type Graphic = (
   | { src: string; alt: string; resourceKey?: string; isSvg?: boolean; onBlankClick?: () => void }
-  | { svg: string; width: number; height: number; alt: string; onBlankClick?: () => void };
+  | { svg: string; width: number; height: number; alt: string; onBlankClick?: () => void }
+) & {
+  onStep?: (delta: -1 | 1) => void;
+  /**
+   * The neighbours a drag can reach, by their resource keys. With them, a fitted image follows a
+   * mouse or touch drag, slides out as that neighbour slides in, and gives only a little at the
+   * first or last; without them, a mouse drag steps at once, as keys always do.
+   */
+  stepEdges?: { previous?: string; next?: string };
+};
 type View = { width: number; height: number };
 type Point = { x: number; y: number };
+
+const SLIDE_OUT_MS = 140;
+const SLIDE_IN_MS = 200;
+const SETTLE_MS = 180;
+/** A dragged step hands its direction to that neighbour, which slides in once it can show. */
+let stepEntrance: { key: string; direction: -1 | 1; at: number } | null = null;
+const ENTRANCE_WINDOW_MS = 600;
+const motionOn = () =>
+  typeof document === "undefined" || document.documentElement.dataset.lcdMotion !== "off";
 
 function fitGraphic(content: View, viewport: View, vector: boolean): number {
   if (!content.width || !content.height || !viewport.width || !viewport.height) return 1;
@@ -56,8 +75,30 @@ function GraphicViewport(graphic: Graphic) {
     start: Point;
     image: boolean;
     moved: boolean;
+    stepAtFit: boolean;
   } | null>(null);
   const lastTap = useRef<{ at: number; point: Point } | null>(null);
+  const imageBox = useRef<HTMLDivElement>(null);
+  const latestStep = useRef(graphic.onStep);
+  latestStep.current = graphic.onStep;
+  // Moves the image sideways while a drag steps it; transforms stay inside the clipped stage.
+  const shift = (px: number, transition = "none") => {
+    const box = imageBox.current;
+    if (!box) return;
+    box.style.transition = transition;
+    box.style.transform = px ? `translateX(${px}px)` : "";
+  };
+  const settleShift = () => shift(0, motionOn() ? `transform ${SETTLE_MS}ms ease-out` : "none");
+  const stepTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // A slide-out still running ends without stepping when this image stops stepping or a new
+  // gesture starts on it.
+  const dropSlideOut = () => {
+    if (stepTimer.current === undefined) return;
+    clearTimeout(stepTimer.current);
+    stepTimer.current = undefined;
+    shift(0);
+  };
+  useEffect(() => () => clearTimeout(stepTimer.current), []);
   // The synthesized click follows pointerup on touch devices. Keep the overlay mounted until
   // it can consume that click, otherwise the click can activate whatever lies underneath.
   const blankClickPending = useRef(false);
@@ -65,6 +106,12 @@ function GraphicViewport(graphic: Graphic) {
   const pinch = useRef<{ distance: number; scale: number; content: Point } | null>(null);
   const geometry = useRef({ scale, fitted, left, top });
   geometry.current = { scale, fitted, left, top };
+  const canStepAtFit = (node: HTMLElement) =>
+    ready &&
+    pendingWheelScale.current === null &&
+    Math.abs(scale - fitted) < 0.001 &&
+    node.scrollWidth <= node.clientWidth + 1 &&
+    node.scrollHeight <= node.clientHeight + 1;
 
   useEffect(() => {
     const node = viewport.current;
@@ -163,6 +210,25 @@ function GraphicViewport(graphic: Graphic) {
     }
   }, [scale, left, top, manualScale]);
 
+  const steps = !!graphic.onStep;
+  useEffect(() => {
+    if (!steps) dropSlideOut();
+  });
+  const graphicKey = "src" in graphic ? (graphic.resourceKey ?? graphic.src) : graphic.svg;
+  useLayoutEffect(() => {
+    const entrance = stepEntrance;
+    if (!ready || !steps || !entrance) return;
+    const late = performance.now() - entrance.at > ENTRANCE_WINDOW_MS;
+    if (late) stepEntrance = null;
+    if (late || entrance.key !== graphicKey) return;
+    stepEntrance = null;
+    const node = viewport.current;
+    if (!node || !motionOn()) return;
+    shift(entrance.direction * node.clientWidth);
+    imageBox.current?.getBoundingClientRect();
+    shift(0, `transform ${SLIDE_IN_MS}ms ease-out`);
+  }, [graphicKey, ready, steps]);
+
   const button = `${buttonVariants({ variant: "ghost", size: "sm" })} min-w-9 max-sm:min-h-11 max-sm:min-w-11`;
   return (
     <div
@@ -197,7 +263,7 @@ function GraphicViewport(graphic: Graphic) {
             title={t("graphicViewer.actual")}
             aria-label={t("graphicViewer.actual")}
           >
-            100%
+            <span>{t("graphicViewer.actual")}</span>
           </button>
         </div>
         <div className="flex items-center gap-1">
@@ -258,6 +324,7 @@ function GraphicViewport(graphic: Graphic) {
           }}
           onPointerDown={(event) => {
             blankClickPending.current = false;
+            dropSlideOut();
             if (
               event.button !== 0 ||
               (!ready && !graphic.onBlankClick) ||
@@ -276,16 +343,28 @@ function GraphicViewport(graphic: Graphic) {
             event.currentTarget.focus({ preventScroll: true });
             event.currentTarget.setPointerCapture(event.pointerId);
             if (pointers.current.size === 0) {
+              const image =
+                event.target instanceof Element && !!event.target.closest("[data-graphic-image]");
               gesture.current = {
                 pointerId: event.pointerId,
                 pointerType: event.pointerType,
                 start: { x: event.clientX, y: event.clientY },
-                image:
-                  event.target instanceof Element && !!event.target.closest("[data-graphic-image]"),
+                image,
                 moved: false,
+                stepAtFit:
+                  !!graphic.onStep &&
+                  image &&
+                  (event.pointerType === "mouse" ||
+                    (event.pointerType === "touch" && !!graphic.stepEdges)) &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey &&
+                  canStepAtFit(event.currentTarget),
               };
             } else {
               // A pinch is never a click, including after one finger lifts.
+              if (gesture.current?.stepAtFit) shift(0);
               gesture.current = null;
               lastTap.current = null;
             }
@@ -346,6 +425,14 @@ function GraphicViewport(graphic: Graphic) {
                 setManualScale(next);
               }
             } else if (after.length === 1) {
+              if (active?.stepAtFit && active.pointerId === event.pointerId && graphic.stepEdges) {
+                const dx = event.clientX - active.start.x;
+                // Past the first or last image the drag gives only a little.
+                const open =
+                  (dx < 0 ? graphic.stepEdges.next : graphic.stepEdges.previous) !== undefined;
+                shift(open ? dx : Math.sign(dx) * Math.min(64, Math.abs(dx) / 3));
+                return;
+              }
               node.scrollLeft -= event.clientX - previous.x;
               node.scrollTop -= event.clientY - previous.y;
             }
@@ -356,7 +443,43 @@ function GraphicViewport(graphic: Graphic) {
             const active = gesture.current;
             if (!active || active.pointerId !== event.pointerId) return;
             gesture.current = null;
-            if (active.moved || pointers.current.size) return;
+            if (pointers.current.size) return;
+            if (active.moved) {
+              if (!active.stepAtFit) return;
+              const delta = canStepAtFit(event.currentTarget)
+                ? horizontalSwipeStep(
+                    event.clientX - active.start.x,
+                    event.clientY - active.start.y,
+                  )
+                : 0;
+              const edges = graphic.stepEdges;
+              if (!edges) {
+                if (delta) graphic.onStep?.(delta);
+                return;
+              }
+              const target = !delta ? undefined : delta < 0 ? edges.previous : edges.next;
+              if (!delta || target === undefined) {
+                settleShift();
+                return;
+              }
+              const finish = () => {
+                stepTimer.current = undefined;
+                const step = latestStep.current;
+                if (!step) return shift(0);
+                stepEntrance = { key: target, direction: delta, at: performance.now() };
+                step(delta);
+                // Put back before the next paint, in case this view is shown again later.
+                shift(0);
+              };
+              if (!motionOn()) return finish();
+              shift(
+                -delta * event.currentTarget.clientWidth,
+                `transform ${SLIDE_OUT_MS}ms ease-in`,
+              );
+              clearTimeout(stepTimer.current);
+              stepTimer.current = setTimeout(finish, SLIDE_OUT_MS);
+              return;
+            }
             if (!active.image) {
               lastTap.current = null;
               blankClickPending.current = !!graphic.onBlankClick;
@@ -394,29 +517,38 @@ function GraphicViewport(graphic: Graphic) {
             blankClickPending.current = false;
             pointers.current.delete(event.pointerId);
             pinch.current = null;
+            if (gesture.current?.stepAtFit) settleShift();
             gesture.current = null;
             lastTap.current = null;
           }}
           onLostPointerCapture={(event) => {
             pointers.current.delete(event.pointerId);
             if (pointers.current.size < 2) pinch.current = null;
-            if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
+            if (gesture.current?.pointerId === event.pointerId) {
+              if (gesture.current.stepAtFit) settleShift();
+              gesture.current = null;
+            }
           }}
         >
           <div
             // CSS owns the viewport minimum. A measured minimum would feed scrollbar
             // changes back into overflow and repeat the resize/fit cycle.
+            // Clipped, so an image moved sideways by a drag never widens the scroll area.
             style={{
               position: "relative",
               minWidth: "100%",
               minHeight: "100%",
               width: width + 32,
               height: height + 32,
+              overflow: "hidden",
             }}
           >
             <div
+              ref={imageBox}
               className="select-none [&_svg]:!m-0 [&_svg]:!h-full [&_svg]:!w-full [&_svg]:!max-w-none"
               data-graphic-image
+              // Its own drags step it, so a surrounding swipe handler leaves them alone.
+              data-graphic-step-drag={graphic.onStep && graphic.stepEdges ? "" : undefined}
               style={{
                 position: "absolute",
                 left,

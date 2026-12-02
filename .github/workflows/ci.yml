@@ -36,6 +36,9 @@ jobs:
       - name: Run Ruff error checks
         run: python -m ruff check scripts tests
 
+      - name: Verify CCCC workspace and package version parity
+        run: python scripts/check_release_versions.py
+
       - name: Test quality tooling and workflow contracts
         run: python -m pytest -q
 
@@ -149,11 +152,11 @@ jobs:
         shell: pwsh
         run: |
           $filters = @(
-            'session_node::relay_proxy_system::windows::tests::'
-            'session_node::relay_tests::proxy_system::environment_precedes_destination_system_policy'
+            'relay_proxy_system::windows::tests::'
+            'relay_tests::proxy_system::environment_precedes_destination_system_policy'
           )
           foreach ($filter in $filters) {
-            $result = cargo test --package cccc-pair-web --lib --locked $filter -- --test-threads=1 --color never
+            $result = cargo test --package cccc-pair-session-node --lib --locked $filter -- --test-threads=1 --color never
             $exitCode = $LASTEXITCODE
             $result
             if ($exitCode -ne 0) { exit $exitCode }
@@ -199,7 +202,7 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: |
-          $result = cargo test --package cccc --test session_node_join --locked ticket_connect_and_legacy_resume_stay_in_the_terminal -- --exact --test-threads=1 --color never
+          $result = cargo test --package cccc --test session_node_join --locked ticket_connect_and_saved_resume_stay_in_the_terminal -- --exact --test-threads=1 --color never
           $exitCode = $LASTEXITCODE
           $result
           if ($exitCode -ne 0) { exit $exitCode }
@@ -323,7 +326,7 @@ jobs:
         with:
           node-version: "24.19.0"
       - name: Install verified native CLI versions
-        run: npm install --global @openai/codex@0.170.0 @anthropic-ai/claude-code@2.1.327 @kilocode/cli@7.8.27
+        run: npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332 @kilocode/cli@7.8.32
       - name: Verify native sessions without external model access
         timeout-minutes: 5
         env:

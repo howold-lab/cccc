@@ -37,6 +37,17 @@ impl SetupResult {
         println!("{}", serde_json::to_string_pretty(&self.output)?);
         Ok(())
     }
+
+    /// For the interactive device connector: the warnings and the note as
+    /// plain lines among its other messages, instead of a JSON document.
+    pub(super) fn print_note(self) {
+        for warning in self.warnings {
+            eprintln!("{warning}");
+        }
+        if let Some(note) = self.output.get("note").and_then(Value::as_str) {
+            eprintln!("{note}");
+        }
+    }
 }
 
 fn pi_mcp(home: &HomeLayout, executable: &std::path::Path) -> Value {
@@ -179,7 +190,11 @@ fn platform() -> Result<()> {
 async fn invoke(program: &str, args: &[String]) -> Result<cccc_runtime::CapturedOutput> {
     let program =
         cccc_runtime::resolve_executable_in_path(program, std::env::var("PATH").ok().as_deref())
-            .context("Native CLI is unavailable")?;
+            .with_context(|| {
+                format!(
+                    "The {program} command was not found on PATH. Install it, or run this from a terminal where {program} works"
+                )
+            })?;
     cccc_runtime::capture_command(
         cccc_runtime::background_command(program).args(args),
         None,

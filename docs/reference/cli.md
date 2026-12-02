@@ -1,6 +1,8 @@
 # CLI Reference
 
-Complete command reference for the CCCC CLI.
+Complete command reference for the CCCC CLI. For the MCP tools agents use, see
+[Core Collaboration Tools](./architecture#core-collaboration-tools); for Python,
+TypeScript and Rust clients, see the [SDK](/sdk/).
 
 ## Global Commands
 
@@ -130,9 +132,21 @@ cccc runtime list --all # Also include the custom runtime
 
 ## Local native sessions
 
-`cccc sessions enable|disable --runtime codex|claude|pi|opencode` installs or removes the same-user native integration; `/setup` in the terminal interface runs the same enable step for the apps you pick. Use `cccc sessions list [--include-offline]`, `send --to <source_id> --text <text>`, and `create --sources <ids...>` to collaborate without pairwise invitations.
+`cccc sessions enable|disable --runtime codex|claude|pi|opencode` installs or removes the same-user native integration; `/setup` in the terminal interface runs the same enable step for the apps you pick. Use `cccc sessions list` (`--include-offline` also lists registered sources that cannot receive right now), `send --to <source_id> --text <text>`, and `create --sources <ids...>` to collaborate without pairwise invitations.
 
-Use `cccc sessions join --group <group_id> --sources <ids...>` to add sources to an existing Group, or `leave --group <group_id> --from <source_id>` to pause one source's access without stopping its native process. `recovery --group <group_id> --actor <actor_id>` reads local recovery instructions; adding `--refresh` explicitly rechecks Codex's existing receive channel. Neither form starts or resumes the native application or replays messages. See [Native sessions](../guide/local-sessions) for requirements, reload steps and lifecycle semantics.
+Use `cccc sessions join --group <group_id> --sources <ids...>` to add sources to an existing Group, or `leave --group <group_id> --from <source_id>` to pause one source's access without stopping its native process. `recovery --group <group_id> --actor <actor_id>` reads local recovery instructions; adding `--refresh` explicitly rechecks Codex's existing receive channel. Neither form starts or resumes the native application or replays messages.
+
+To pair and connect native sessions from another computer through the daemon's encrypted device-session gateway, use `cccc sessions node`:
+
+```bash
+cccc sessions node host                                     # Open the device-session gateway and print one pairing ticket
+cccc sessions node connect --runtime codex --ticket-stdin   # First-time pairing (omit --ticket-stdin to reconnect later)
+cccc sessions node status                                   # Inspect paired devices without exposing keys or secrets
+cccc sessions node stop                                     # Stop the gateway until the next pairing ticket (devices stay enrolled)
+cccc sessions node revoke --node-id <id>                    # Revoke a paired device's hub access
+```
+
+See [Native sessions](../guide/local-sessions) for requirements, pairing, reload steps and lifecycle semantics.
 
 ## Daemon Commands
 
@@ -168,10 +182,42 @@ cccc reach status      # Show account, hostname, Web, and publication state
 cccc reach off         # Stop publication without removing local identity
 ```
 
+`cccc reach install` keeps the pinned `cloudflared` under `CCCC_HOME`. Publishing
+serves the authenticated Web surface through the tunnel; it does not upload your
+repository or your ledger.
+
 The token-bearing Web URL is shown here; keep it private. ChatGPT/Web Model
 connector credentials are agent-specific and are managed from that agent's Web
 Model settings. Windows helper installation is not included in this release
 candidate, so Reach is unavailable there.
+
+### `cccc connect`
+
+Read cached same-account and Group connection directories without initiating a
+connection or starting agents.
+
+```bash
+cccc connect                                       # List accessible connections for the current Group
+cccc connect --instance <id> --target-group <gid>  # Inspect a specific remote target
+```
+
+### `cccc direct`
+
+Manage standalone Group connections without a CCCC account or an exposed Web UI.
+
+```bash
+cccc direct listen --bind 0.0.0.0:8847 --address 192.168.1.10:8847  # Enable the encrypted collaboration listener
+cccc direct stop                                                     # Stop the standalone collaboration listener
+cccc direct invite <group_id>                                        # Create a single-use invitation valid for 30 minutes
+cccc direct invite <group_id> --permanent                            # Create a reusable invitation with no expiry (each joining Group requires approval)
+cccc direct join <group_id>                                          # Read an invitation from stdin (kept out of shell history)
+cccc direct status <group_id>                                        # Show standalone connections for a Group
+cccc direct approve <group_id> <connection_id>                       # Approve a pending standalone connection
+cccc direct revoke <group_id> <connection_id>                        # Revoke a standalone invitation or approval
+cccc direct remove <group_id> <connection_id>                        # Remove a standalone Group connection
+```
+
+See [CCCC Connect](../guide/connect) for account-based and Direct connection workflows.
 
 ## Group Commands
 
@@ -262,7 +308,17 @@ cccc actor remove <actor_id>       # Remove actor
 cccc actor update <actor_id> --scope /path/to/project
 cccc actor update <actor_id> --model-label "gpt-5-codex"   # An empty value clears it
 cccc actor secrets <actor_id> ...  # Manage runtime-only secrets
+cccc actor avatar <actor_id> --initials Fe --color amber   # Initials on a palette color
+cccc actor avatar <actor_id> --image ./fe.png              # PNG, JPEG, GIF, WebP, BMP, AVIF or ICO, at most 2 MiB
+cccc actor avatar <actor_id> --reset                       # Back to the runtime icon
 ```
+
+`cccc actor avatar` with no option shows the first two characters of the agent's
+title on a color chosen from its ID. The colors are `slate`, `rust`, `amber`,
+`olive`, `teal`, `cobalt`, `plum` and `rose`. Run from an agent's shell, it acts
+for that agent (`CCCC_ACTOR_ID`), which may change only its own avatar and use
+only an image inside its workspace. `--by user` is for the person operating
+this computer; like every local CLI call it is a declaration, not a credential.
 
 Agent scope arguments are project paths at the CLI boundary. CCCC resolves them
 to the attached scope key before persistence.
@@ -383,11 +439,16 @@ cccc ledger search -q release --since 2026-11-01T00:00:00Z
 cccc ledger search --before <event_id> -n 20         # The page before an event
 ```
 
-`--kind` accepts `all` (default), `chat` or `notify`. `--since` and `--until`
+`--kind` accepts `all` (default, every event including internal ones), `chat`,
+`notify`, or `messages` (chat and notifications together). `--since` and `--until`
 are inclusive RFC 3339 times; `--before` and `--after` take event IDs and are
-exclusive. `-q` matches text anywhere in the event, ignoring case. The daemon
-clamps `--limit` (default 50) to 1–200. Without `--group`, the current Group
-is searched.
+exclusive. `-q` takes words separated by spaces; each must appear, ignoring
+case, in what a reader sees: a message's text, sender perspective, attachment
+names and linked task IDs and titles, or a notification's kind, target, title
+and message. Field names, event IDs, sender and recipient metadata and other
+unlisted fields do not match, and other events never match a non-empty `-q`.
+The daemon clamps `--limit` (default 50) to 1–200. Without `--group`, the
+current Group is searched.
 
 ## IM Bridge Commands
 
@@ -491,11 +552,10 @@ The former `ccccd` executable is also retired. Scripts should use
 Prepare or report the MCP integration for an agent runtime.
 
 ```bash
-cccc setup                         # Configure every supported runtime; unavailable CLIs are reported
+cccc setup                         # List how each runtime gets CCCC's MCP; writes nothing
 cccc setup --runtime claude        # Report CCCC-owned per-session MCP for Claude Code
-cccc setup --runtime codex         # Auto-configure for Codex
-cccc setup --runtime copilot       # Auto-configure for GitHub Copilot CLI
-cccc setup --runtime cursor        # Configure native Cursor CLI MCP
+cccc setup --runtime codex         # Register `cccc` for Codex sessions you start yourself
+cccc setup --runtime copilot       # Register `cccc` for Copilot sessions you start yourself
 cccc setup --runtime devin         # Auto-configure for Devin CLI
 cccc setup --runtime kiro          # Auto-configure for Kiro CLI
 cccc setup --runtime kimi          # Configure native Kimi Code MCP
@@ -505,18 +565,21 @@ cccc setup --runtime kiro --runtime-mode acp   # Official V3; session-owned MCP
 cccc setup --runtime hermes        # Report session-owned MCP (both modes)
 cccc setup --runtime droid --runtime-mode acp  # Official ACP; session-owned MCP
 cccc setup --runtime pi            # Report CCCC-owned RPC session MCP
+cccc setup --runtime qoder         # Print the minimum and tested Qoder versions, MCP placement and login command (terminal; add --runtime-mode acp for ACP)
+cccc setup --runtime vibe          # Print the minimum and tested Mistral Vibe versions, MCP placement and setup command (terminal; add --runtime-mode acp for ACP)
 cccc setup --runtime kilo          # Report CCCC-owned per-session MCP for Kilo Code CLI
 cccc setup --runtime deepseek      # Install or repair the pinned DeepSeek Harness
 cccc setup --runtime antigravity   # Auto-configure for Antigravity CLI
+cccc setup --runtime antigravity --runtime-mode acp --login  # One-time login for Antigravity ACP mode
 ```
 
-Without `--runtime`, setup makes one pass over every supported runtime and reports each result
-without stopping at a failure. A runtime whose `cccc` MCP entry lives in its own configuration gets
-that entry written or confirmed when its CLI is installed; a missing CLI or a failed setup is
-reported as `unavailable`. Claude Code, OpenCode, Kilo, Pi, Hermes and DeepSeek report that CCCC
-injects their MCP into each managed session; DeepSeek reports `setup_required` until it is
-installed. `custom` returns the configuration to add by hand. The batch `configured` count includes
-only the runtimes whose entry setup wrote or confirmed.
+Without `--runtime`, setup changes nothing. For each supported runtime it reports how members
+that CCCC starts get its MCP server (`per_launch`, `user_config_entry` or `manual`) and what
+`cccc setup --runtime <name>` would write, if anything. Claude Code, Codex, Copilot, OpenCode,
+Kilo, Pi, Hermes and DeepSeek members get the server in each launch. For Codex and Copilot,
+`--runtime <name>` adds a user entry only for sessions you start yourself. For the runtimes marked `user_config_entry`, member
+startup and `--runtime <name>` write one `cccc` MCP entry into that runtime's user configuration
+when no usable entry exists.
 
 ### `cccc update`
 

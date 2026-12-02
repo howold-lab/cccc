@@ -527,6 +527,149 @@ fn native_rejection_and_uncertain_delivery_reach_the_original_agent_sender() {
 }
 
 #[test]
+fn an_agent_sender_is_told_only_when_a_local_codex_host_has_positively_exited() {
+    let mut fixture = Fixture::with_runtime(LocalSessionRuntime::Codex);
+    fixture.source.codex_program = Some(fixture._temp.path().join("missing-codex"));
+    fixture.source.codex_home = Some(fixture._temp.path().to_owned());
+    fixture.source.codex_can_receive = true;
+    native::write(&fixture.home, fixture.source.clone()).expect("ready Codex source");
+    let created = fixture.call(
+        "local_session_conversation",
+        json!({"source_ids":[fixture.source.source_id]}),
+    );
+    // From here the registration reports no receive readiness, so no delivery
+    // is attempted; the advisory must follow the host, not that flag.
+    fixture.source.codex_can_receive = false;
+    native::write(&fixture.home, fixture.source.clone()).expect("Codex source not receiving");
+    let group_id = created["group_id"].as_str().expect("Group ID").to_owned();
+    let groups = GroupStore::new(fixture.home.clone()).expect("store");
+    let member = groups.load(&group_id).expect("Group").actors[0].id.clone();
+    fixture.call(
+        "actor_add",
+        json!({
+            "group_id":group_id,"actor_id":"sender","runtime":"custom",
+            "command":["unused-fixture"],"enabled":false,"by":"user"
+        }),
+    );
+    let send = |by: &str| {
+        fixture.call(
+            "message_send",
+            json!({
+                "group_id":group_id,"by":by,"to":[member],"message_mode":"send",
+                "text":"fixture work","insight":"fixture context"
+            }),
+        )
+    };
+    let set_enabled = |enabled: bool| {
+        let mut group = groups.load(&group_id).expect("Group");
+        let actor = group
+            .actors
+            .iter_mut()
+            .find(|actor| actor.id == member)
+            .expect("native member");
+        actor.enabled = enabled;
+        groups.save(&group).expect("save Group");
+    };
+
+    assert_eq!(send("sender").get("send_recipient_advisories"), None);
+
+    let mut exited = fixture.source.clone();
+    exited.host.started.push('0');
+    native::write(&fixture.home, exited).expect("host fingerprint no longer present");
+    let sent = send("sender");
+    assert_eq!(
+        sent["send_recipient_advisories"],
+        json!([{"actor_id":member,"reasons":["native_host_exited"]}])
+    );
+    let note = sent["send_advisory"].as_str().expect("note");
+    assert!(note.contains("native Codex session has exited"), "{note}");
+    assert!(!note.contains("disabled"), "{note}");
+    assert_eq!(send("user").get("send_recipient_advisories"), None);
+    fixture.call(
+        "actor_add",
+        json!({
+            "group_id":group_id,"actor_id":"idle","runtime":"custom",
+            "command":["unused-fixture"],"enabled":false,"by":"user"
+        }),
+    );
+    let mixed = fixture.call(
+        "message_send",
+        json!({
+            "group_id":group_id,"by":"sender","to":[member, "idle"],"message_mode":"send",
+            "text":"fixture work","insight":"fixture context"
+        }),
+    );
+    assert_eq!(
+        mixed["send_recipient_advisories"],
+        json!([
+            {"actor_id":member,"reasons":["native_host_exited"]},
+            {"actor_id":"idle","reasons":["disabled"]}
+        ])
+    );
+    let note = mixed["send_advisory"].as_str().expect("note");
+    assert!(
+        note.contains("For disabled, group_paused and group_stopped:"),
+        "{note}"
+    );
+    assert!(note.contains("For native_host_exited:"), "{note}");
+
+    // A blocking reason takes precedence, with the note it always had.
+    set_enabled(false);
+    let disabled = send("sender");
+    assert_eq!(
+        disabled["send_recipient_advisories"],
+        json!([{"actor_id":member,"reasons":["disabled"]}])
+    );
+    let note = disabled["send_advisory"].as_str().expect("note");
+    assert!(note.contains("does not enable a disabled Actor"), "{note}");
+    assert!(!note.contains("native_host_exited"), "{note}");
+    set_enabled(true);
+
+    // Unreadable registration stays unknown.
+    let record = fixture
+        .home
+        .root()
+        .join("state/local_sessions")
+        .join(format!(
+            "{}.json",
+            fixture.source.source_id.replace(':', "%3A")
+        ));
+    let saved = std::fs::read(&record).expect("registration file");
+    std::fs::write(&record, b"{").expect("corrupt registration");
+    assert_eq!(send("sender").get("send_recipient_advisories"), None);
+    std::fs::write(&record, saved).expect("restore registration");
+    assert!(send("sender").get("send_recipient_advisories").is_some());
+
+    // The same source resumed on a live host clears it.
+    native::write(&fixture.home, fixture.source.clone()).expect("resumed host");
+    assert_eq!(send("sender").get("send_recipient_advisories"), None);
+}
+
+#[test]
+fn an_exited_claude_host_is_left_to_its_receive_lease() {
+    let fixture = Fixture::new();
+    let group = fixture.conversation();
+    fixture.call(
+        "actor_add",
+        json!({
+            "group_id":group.group_id,"actor_id":"sender","runtime":"custom",
+            "command":["unused-fixture"],"enabled":false,"by":"user"
+        }),
+    );
+    let mut exited = fixture.source.clone();
+    exited.host.started.push('0');
+    native::write(&fixture.home, exited).expect("host fingerprint no longer present");
+    let sent = fixture.call(
+        "message_send",
+        json!({
+            "group_id":group.group_id,"by":"sender","to":[group.actors[0].id],
+            "message_mode":"send","text":"fixture work","insight":"fixture context"
+        }),
+    );
+    assert_eq!(sent.get("send_recipient_advisories"), None);
+}
+
+#[test]
 fn claude_compact_notification_recovers_full_message_and_instructions_without_redelivery() {
     let fixture = Fixture::new();
     let group = fixture.conversation();
@@ -682,7 +825,11 @@ fn extension_receive_lease_context_replacement_and_disable_preserve_authority() 
             )
             .is_err()
         );
-        assert!(store::sources(&fixture.home).expect("directory").is_empty());
+        assert!(
+            store::local_sources(&fixture.home)
+                .expect("directory")
+                .is_empty()
+        );
     }
 }
 
@@ -842,7 +989,7 @@ fn group_controls_preserve_native_hosts_and_independent_membership_access() {
 fn discovery_and_conversation_do_not_steal_active_group_or_project_defaults() {
     let fixture = Fixture::new();
     assert!(
-        store::sources(&fixture.home)
+        store::local_sources(&fixture.home)
             .expect("fixture should succeed")
             .iter()
             .all(|s| !s.connected)
@@ -1005,7 +1152,7 @@ fn recovery_survives_end_without_restoring_authority_and_quotes_the_original_env
         assert!(session_marker(&fixture.home, &fixture.source.source_id).is_none());
         assert!(native::read(&fixture.home, &fixture.source.source_id).is_err());
         assert!(
-            store::sources(&fixture.home)
+            store::local_sources(&fixture.home)
                 .expect("directory")
                 .iter()
                 .all(|source| source.source_id != fixture.source.source_id)
@@ -1587,7 +1734,7 @@ fn one_corrupt_source_does_not_hide_other_sources_or_accept_cloud_control() {
     )
     .expect("fixture should succeed");
     assert_eq!(
-        store::sources(&fixture.home)
+        store::local_sources(&fixture.home)
             .expect("fixture should succeed")
             .len(),
         1
@@ -1617,6 +1764,345 @@ fn one_corrupt_source_does_not_hide_other_sources_or_accept_cloud_control() {
     assert_eq!(created["reused"], false);
     assert_eq!(reused["group_id"], created["group_id"]);
     assert_eq!(reused["reused"], true);
+}
+
+#[test]
+fn unreadable_device_directory_preserves_local_discovery_and_admission() {
+    let fixture = Fixture::new();
+    fixture.attach();
+    let path = fixture.home.root().join("state/session_nodes/state.json");
+    std::fs::create_dir_all(path.parent().expect("state directory")).expect("create device state");
+    std::fs::write(&path, "{").expect("unreadable device directory");
+
+    let listing = fixture.call("local_session_list", json!({"include_offline":true}));
+    assert_eq!(listing["sources"].as_array().expect("sources").len(), 1);
+    assert_eq!(listing["sources"][0]["source_id"], fixture.source.source_id);
+    let device_response = crate::dispatch::dispatch(
+        &fixture.home,
+        &req("session_node_source_list", json!({"by":"user"})),
+    );
+    let error = device_response
+        .error
+        .expect("explicit device directory failure");
+    assert_eq!(error.code, "session_node_state_unreadable");
+    assert!(error.message.contains("state/session_nodes/state.json"));
+    let group = fixture.conversation();
+    assert_eq!(
+        group.actors[0].external_session_id,
+        fixture.source.source_id
+    );
+}
+
+#[test]
+fn device_directory_keeps_separate_authority_and_requires_a_live_receiver() {
+    use cccc_contracts::session_node::{SessionNodeEndpoint, SessionNodeSource};
+    use cccc_core::session_nodes;
+
+    let fixture = Fixture::new();
+    fixture.attach();
+    let home = &fixture.home;
+    let list = "session_node_source_list";
+    assert_eq!(
+        fixture.call(list, json!({"by":"user"}))["sources"],
+        json!([])
+    );
+    for arguments in [json!({}), json!({"by":"user","_cccc_native_binding":{}})] {
+        let response = crate::dispatch::dispatch(home, &req(list, arguments));
+        assert_eq!(
+            response.error.expect("administrator required").code,
+            "permission_denied"
+        );
+    }
+    session_nodes::register_endpoint(
+        home,
+        SessionNodeEndpoint {
+            endpoint_id: "fixture-hub".into(),
+            addresses: vec!["127.0.0.1:2345".into()],
+            relay_url: None,
+        },
+        fixture.source.host.clone(),
+        "fixture-gateway",
+    )
+    .expect("gateway");
+    let ticket = session_nodes::create_invite(home).expect("pairing ticket");
+    session_nodes::pair(
+        home,
+        "fixture-gateway",
+        "fixture-device",
+        "Laptop",
+        Some((&ticket.invite_id, &ticket.secret)),
+    )
+    .expect("paired device");
+    let mut source = fixture.source.source(true);
+    source.cwd = "/only/on/device".into();
+    let remote = session_nodes::update_sources(
+        home,
+        "fixture-gateway",
+        "fixture-device",
+        vec![SessionNodeSource {
+            source,
+            session_revision: "device-revision".into(),
+            alive: true,
+        }],
+    )
+    .expect("advertised sources")
+    .remove(0);
+    let device_source_id = &remote.source.source_id;
+    assert_eq!(
+        fixture.call(list, json!({"by":"user"}))["sources"],
+        json!([])
+    );
+    assert_eq!(
+        fixture.call(list, json!({"by":"user","include_offline":true}))["sources"][0]["connected"],
+        false
+    );
+    store::attach(home, device_source_id, "device-receiver").expect("bridge receiver");
+    let remote_row = fixture.call(list, json!({"by":"user"}))["sources"][0].clone();
+    assert_eq!(
+        remote_row,
+        json!({
+            "source_id":device_source_id,"source_kind":"device","runtime":"claude",
+            "node_id":"fixture-device","node_name":"Laptop","title":fixture.source.title,
+            "cwd":"/only/on/device","connected":true,
+        })
+    );
+    let local = fixture.call("local_session_list", json!({"include_offline":true}));
+    assert_eq!(local["sources"].as_array().expect("local sources").len(), 1);
+    assert_eq!(local["sources"][0]["source_id"], fixture.source.source_id);
+    assert!(local["source_states"].get(device_source_id).is_none());
+
+    let created = fixture.call(
+        "local_session_conversation",
+        json!({
+            "by":"user","source_ids":[fixture.source.source_id,device_source_id],
+        }),
+    );
+    let actors = fixture.call("actor_list", json!({"group_id":created["group_id"]}));
+    let actors = actors["actors"].as_array().expect("actors");
+    assert_eq!(actors[0]["external_session_kind"], "local");
+    assert_eq!(actors[1]["external_session_kind"], "device");
+    session_nodes::revoke(home, "fixture-device").expect("revoke device");
+    assert_eq!(
+        fixture.call(list, json!({"by":"user","include_offline":true}))["sources"],
+        json!([])
+    );
+}
+
+#[test]
+fn device_member_replies_stay_in_the_group_it_was_added_to() {
+    use cccc_contracts::local_session::LocalSessionBinding;
+    use cccc_contracts::session_node::{SessionNodeEndpoint, SessionNodeSource};
+    use cccc_core::session_nodes;
+
+    let fixture = Fixture::new();
+    fixture.attach();
+    let home = &fixture.home;
+    session_nodes::register_endpoint(
+        home,
+        SessionNodeEndpoint {
+            endpoint_id: "fixture-hub".into(),
+            addresses: vec!["127.0.0.1:2345".into()],
+            relay_url: None,
+        },
+        fixture.source.host.clone(),
+        "fixture-gateway",
+    )
+    .expect("gateway");
+    let ticket = session_nodes::create_invite(home).expect("pairing ticket");
+    session_nodes::pair(
+        home,
+        "fixture-gateway",
+        "fixture-device",
+        "Laptop",
+        Some((&ticket.invite_id, &ticket.secret)),
+    )
+    .expect("paired device");
+    let device_source_id = session_nodes::update_sources(
+        home,
+        "fixture-gateway",
+        "fixture-device",
+        vec![SessionNodeSource {
+            source: fixture.source.source(true),
+            session_revision: "device-revision".into(),
+            alive: true,
+        }],
+    )
+    .expect("advertised sources")
+    .remove(0)
+    .source
+    .source_id;
+    store::attach(home, &device_source_id, "device-receiver").expect("bridge receiver");
+    let created = fixture.call(
+        "local_session_conversation",
+        json!({"by":"user","source_ids":[device_source_id]}),
+    );
+    let group_id = created["group_id"]
+        .as_str()
+        .expect("device Group")
+        .to_owned();
+    let group = GroupStore::new(home.clone())
+        .expect("store")
+        .load(&group_id)
+        .expect("device Group");
+    let actor = group
+        .actors
+        .iter()
+        .find(|actor| actor.external_session_id == device_source_id)
+        .expect("device member");
+    let binding = LocalSessionBinding {
+        group_id: group_id.clone(),
+        actor_id: actor.id.clone(),
+        actor_generation: cccc_core::actors::generation_identity(actor),
+        source_id: device_source_id.clone(),
+        session_revision: "device-revision".into(),
+    };
+
+    // Another local Group writes to the device member, whose reply would go back there.
+    let other = fixture.call("group_create", json!({"title":"other","by":"user"}));
+    let other_id = other["group"]["group_id"].as_str().expect("other Group");
+    fixture.call(
+        "actor_add",
+        json!({"group_id":other_id,"actor_id":"sender","by":"user"}),
+    );
+    let sent = fixture.call(
+        "send_cross_group",
+        json!({
+            "group_id":other_id,"dst_group_id":group_id,"by":"sender",
+            "to":[actor.id],"text":"question","message_mode":"send"
+        }),
+    );
+    let delivered = sent["event"]["id"].as_str().expect("delivered copy");
+    let refused = crate::dispatch::dispatch(
+        home,
+        &req(
+            "reply",
+            json!({
+                "group_id":group_id,"by":actor.id,"reply_to":delivered,
+                "text":"answer","_cccc_native_binding":binding
+            }),
+        ),
+    );
+    assert_eq!(
+        refused.error.expect("a reply that leaves the Group").code,
+        "permission_denied"
+    );
+    let other_ledger = GroupStore::new(home.clone())
+        .expect("store")
+        .ledger_path(other_id)
+        .expect("other ledger");
+    assert!(
+        !std::fs::read_to_string(other_ledger)
+            .expect("other ledger")
+            .contains("\"answer\""),
+        "nothing reached the other Group"
+    );
+
+    // The same member still writes within its own Group.
+    let within = crate::dispatch::dispatch(
+        home,
+        &req(
+            "send",
+            json!({
+                "group_id":group_id,"by":actor.id,"to":["user"],"message_mode":"send",
+                "text":"hello","_cccc_native_binding":binding
+            }),
+        ),
+    );
+    assert!(within.ok, "{:?}", within.error);
+    let asked = fixture.call(
+        "send",
+        json!({
+            "group_id":group_id,"by":"user","to":[actor.id],
+            "text":"local question","message_mode":"send"
+        }),
+    );
+    let answered = crate::dispatch::dispatch(
+        home,
+        &req(
+            "reply",
+            json!({
+                "group_id":group_id,"by":actor.id,"reply_to":asked["event"]["id"],
+                "text":"local answer","_cccc_native_binding":binding
+            }),
+        ),
+    );
+    assert!(answered.ok, "{:?}", answered.error);
+}
+
+#[test]
+fn unreadable_source_control_disables_only_its_own_source() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    fixture.attach();
+    let mut other = fixture.source.clone();
+    other.runtime = LocalSessionRuntime::Pi;
+    other.source_id = other.runtime.source_id(&other.host.key());
+    native::write(&fixture.home, other.clone()).expect("second source");
+    let suffix = format!("{:x}.json", Sha256::digest(other.source_id.as_bytes()));
+    let path = fixture
+        .home
+        .root()
+        .join("state/source_controls")
+        .join(suffix);
+    std::fs::create_dir_all(path.parent().expect("control directory"))
+        .expect("create control directory");
+    std::fs::write(&path, "{").expect("unreadable source control");
+
+    let listing = fixture.call("local_session_list", json!({"include_offline":true}));
+    assert_eq!(listing["sources"].as_array().expect("sources").len(), 1);
+    assert_eq!(listing["sources"][0]["source_id"], fixture.source.source_id);
+    assert!(listing["source_states"].get(&other.source_id).is_none());
+    assert!(native::read(&fixture.home, &other.source_id).is_err());
+    assert!(store::attach(&fixture.home, &other.source_id, "other-receiver").is_err());
+}
+
+#[test]
+fn native_source_can_create_a_local_group_but_needs_admin_for_device_sources() {
+    use cccc_contracts::local_session::LocalSessionSourceBinding;
+
+    let fixture = Fixture::new();
+    fixture.attach();
+    let binding = LocalSessionSourceBinding {
+        source_id: fixture.source.source_id.clone(),
+        session_revision: fixture.source.revision.clone(),
+    };
+    let groups = GroupStore::new(fixture.home.clone()).expect("Group store");
+    for operation in ["local_session_conversation", "local_session_send"] {
+        let response = crate::dispatch::dispatch(
+            &fixture.home,
+            &req(
+                operation,
+                json!({
+                    "source_id": fixture.source.source_id,
+                    "source_ids": ["remote:fixture"],
+                    "text": "Local fixture",
+                    "_cccc_native_source_binding": binding,
+                }),
+            ),
+        );
+        assert_eq!(
+            response.error.expect("deny native device selection").code,
+            "permission_denied"
+        );
+        assert!(groups.list().expect("no Group created").is_empty());
+    }
+
+    let created = fixture.call(
+        "local_session_conversation",
+        json!({
+            "source_id": fixture.source.source_id,
+            "source_ids": [],
+            "_cccc_native_source_binding": binding,
+        }),
+    );
+    let group = groups
+        .load(created["group_id"].as_str().expect("Group ID"))
+        .expect("local conversation");
+    assert_eq!(
+        group.actors[0].external_session_id,
+        fixture.source.source_id
+    );
 }
 
 // Re-exec instead of mutating process-wide provider homes in parallel tests.
@@ -1908,6 +2394,7 @@ fn native_codex_rejects_oversized_rendered_payload_before_claim() {
             "{label}: invalid argv must be rejected before durable claim"
         );
         let failed = receipts.last().expect("explicit failure");
+        assert!(!failed.data.contains_key("reason_code"));
         assert_ne!(
             failed.data.get("retryable"),
             Some(&json!(true)),
@@ -1954,6 +2441,10 @@ fn native_codex_started_timeout_is_ambiguous_and_not_replayed() {
     let receipts = fixture.wait_state(&id, "ambiguous");
     assert_eq!(receipts.len(), 2);
     assert_ne!(receipts[1].data.get("retryable"), Some(&json!(true)));
+    assert_eq!(
+        receipts[1].data["reason_code"],
+        "native_receiver_unconfirmed"
+    );
     assert_eq!(fixture.calls().len(), 1, "queue started before timeout");
     let next = fixture.send("Small message after ambiguous timeout");
     fixture.wait_state(&next, "accepted");
@@ -2270,6 +2761,80 @@ fn native_codex_preflight_preserves_existing_claim_and_terminal_states() {
         assert_eq!(receipts.len(), 1, "preflight must not overwrite {state}");
         assert_eq!(receipts[0].data["state"], state);
     }
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn native_preflight_ignores_a_foreman_source_settled_after_queueing() {
+    use std::os::unix::fs::PermissionsExt;
+    if isolated_codex_test("native_preflight_ignores_a_foreman_source_settled_after_queueing") {
+        return;
+    }
+    use super::super::{actor_delivery, actor_delivery_worker, runtime_delivery};
+    let fixture = CodexDeliveryFixture::new();
+    let home = &fixture.fixture.home;
+    let group = &fixture.group;
+    let actor = &group.actors[0];
+    let store = GroupStore::new(home.clone()).expect("store");
+    let path = store.ledger_path(&group.group_id).expect("ledger");
+    let mut event = cccc_contracts::Event::new("chat.message", &group.group_id);
+    event.by = "user".into();
+    event.data = json!({"text":"invalid\0argv","to":["@foreman"],"message_mode":"send"})
+        .as_object()
+        .expect("source data")
+        .clone();
+    cccc_core::ledger::append(&path, &event).expect("source event");
+    let id = event.id.clone();
+    let mut jobs = vec![actor_delivery::DeliveryJob {
+        home: home.clone(),
+        group: group.clone(),
+        actor: actor.clone(),
+        event,
+        claimed: false,
+        transport: "local_session",
+    }];
+    let permissions = std::fs::metadata(&path).expect("ledger mode").permissions();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444))
+        .expect("make ledger temporarily read-only");
+    let failed_write = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .is_err();
+    let outcome = failed_write.then(|| {
+        actor_delivery_worker::process_batch(&mut jobs, &mut String::new(), &AtomicBool::new(false))
+    });
+    std::fs::set_permissions(&path, permissions).expect("restore ledger mode");
+    if let Some(outcome) = outcome {
+        assert_eq!(outcome, actor_delivery_worker::BatchOutcome::Retry);
+        assert_eq!(
+            jobs.len(),
+            1,
+            "an unsubmitted candidate stays in the worker"
+        );
+    }
+    runtime_delivery::append_state_with_owner(
+        home,
+        &group.group_id,
+        "former",
+        "former-generation",
+        &id,
+        "pty",
+        runtime_delivery::DeliveryOutcome::Accepted(None),
+        runtime_delivery::OwnerAcknowledgement::NotOffered,
+    )
+    .expect("former settled after queueing");
+    assert_eq!(
+        actor_delivery_worker::process_batch(
+            &mut jobs,
+            &mut String::new(),
+            &AtomicBool::new(false),
+        ),
+        actor_delivery_worker::BatchOutcome::Delivered
+    );
+    assert!(jobs.is_empty());
+    let receipts = fixture.receipts(&id);
+    assert_eq!(receipts.len(), 1, "preflight must not add a false failure");
+    assert_eq!(receipts[0].data["actor_id"], "former");
     assert!(fixture.calls().is_empty());
 }
 

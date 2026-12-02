@@ -3,9 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { Actor, LedgerEvent } from "../../types";
+import { setUiStylePrefs } from "../../utils/uiStyle";
 import { RuntimeDock } from "./RuntimeDock";
 import type { LiveWorkCard } from "./liveWorkCards";
-import { getRuntimeRingTone } from "./runtimeDockRingTone";
+import { getRuntimeRingTone } from "../../utils/runtimeRingTone";
 
 const mocks = vi.hoisted(() => ({
   events: [] as LedgerEvent[],
@@ -69,6 +70,8 @@ const badge = () => host.querySelector<HTMLElement>('span[title*="unread mail"]'
 const activity = () => host.querySelector('.lcd-member-ring[data-ring="moving"]');
 
 beforeEach(() => {
+  // These cases inspect the LCD ring and its motion.
+  setUiStylePrefs({ style: "lcd" });
   vi.useFakeTimers();
   vi.setSystemTime(now);
   mocks.events = [];
@@ -81,6 +84,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  setUiStylePrefs({ style: "lcd" });
   host.remove();
   vi.useRealTimers();
 });
@@ -110,6 +114,39 @@ it("uses refreshed unread counts instead of stale loaded read markers", async ()
   expect(badge()?.title).toBe("123 unread mail");
   await render({ unread_count: 0 });
   expect(badge()).toBeNull();
+});
+
+it("labels an observed PTY sign-in wait before and during the CCCC startup wait", async () => {
+  const report: Partial<Actor> = {
+    runtime: "antigravity",
+    runner: "pty",
+    runner_effective: "pty",
+    runtime_state_source: "terminal",
+    effective_working_state: "waiting",
+    effective_working_reason: "pty_running_state_unknown",
+    runtime_startup_input: { generation: "terminal-report-fixture" },
+    terminal_program_status: {
+      session_started_at: "2026-09-26T10:00:00.000001Z",
+      revision: 1,
+      state: "blocked",
+      waiting_for: "auth",
+    },
+  };
+  await render(report);
+  const button = host.querySelector("button");
+  expect(button?.title).toContain("actors:terminalReported.auth");
+  expect(button?.title).not.toContain("actors:runtimeStartupInputPending");
+  await act(async () => {
+    vi.advanceTimersByTime(8000);
+  });
+  expect(button?.title).toContain("actors:runtimeStartupInputPending");
+  expect(button?.title).toContain("actors:terminalReported.auth");
+  await render({
+    ...report,
+    runtime_startup_input: undefined,
+    effective_working_reason: "antigravity_hook",
+  });
+  expect(host.querySelector("button")?.title).not.toContain("actors:terminalReported.auth");
 });
 
 it("shows confirmation from refreshed Actors and keeps the existing terminal entry", async () => {

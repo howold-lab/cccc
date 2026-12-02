@@ -1,13 +1,13 @@
 use super::*;
 use anyhow::{Context, Result, anyhow, bail};
-use cccc_contracts::CodexVoiceAnalystSettings;
+use cccc_contracts::AgentRuntimeSettings;
 use std::collections::BTreeMap;
 
 impl CodexVoiceSessions {
     pub(crate) async fn apply_analyst_settings(
         &self,
         home: &HomeLayout,
-        settings: CodexVoiceAnalystSettings,
+        settings: AgentRuntimeSettings,
         environment_set: BTreeMap<String, String>,
         environment_unset: Vec<String>,
         environment_clear: bool,
@@ -37,7 +37,7 @@ impl CodexVoiceSessions {
     async fn apply_analyst_settings_transaction(
         &self,
         home: &HomeLayout,
-        settings: CodexVoiceAnalystSettings,
+        settings: AgentRuntimeSettings,
         environment_set: BTreeMap<String, String>,
         environment_unset: Vec<String>,
         environment_clear: bool,
@@ -49,12 +49,6 @@ impl CodexVoiceSessions {
         self.ensure_open()?;
         let previous_settings = cccc_core::codex_voice_settings::load(home)?;
         let previous_environment = cccc_core::codex_voice_settings::private_environment(home)?;
-        let resolved_previous_runtime = cccc_core::codex_voice_settings::resolve(
-            home,
-            &previous_settings,
-            &previous_environment,
-        )
-        .ok();
         if settings.uses_profile()
             && (environment_clear || !environment_set.is_empty() || !environment_unset.is_empty())
         {
@@ -70,14 +64,29 @@ impl CodexVoiceSessions {
             environment_set,
             &environment_unset,
         )?;
-        let candidate_runtime =
-            cccc_core::codex_voice_settings::resolve(home, &settings, &environment)
-                .context("resolve Chet's Runtime configuration")?;
+        let same_configuration =
+            settings == previous_settings && environment == previous_environment;
+        let runtime = cccc_core::codex_voice_settings::resolve(home, &settings, &environment);
+        if same_configuration
+            && runtime
+                .as_ref()
+                .err()
+                .and_then(cccc_contracts::RetiredRuntime::from_io)
+                .is_some()
+        {
+            return Ok(AnalystSettingsOutcome {
+                analyst: state.analyst.as_ref().map(|analyst| analyst.info()),
+                restarted: false,
+                started_new_session: false,
+                discarded_work: false,
+            });
+        }
+        let candidate_runtime = runtime.context("resolve Chet's Runtime configuration")?;
         let analyst_matches = state
             .analyst
             .as_ref()
             .is_none_or(|analyst| analyst.matches_launch(candidate_runtime.fingerprint()));
-        if settings == previous_settings && environment == previous_environment && analyst_matches {
+        if same_configuration && analyst_matches {
             return Ok(AnalystSettingsOutcome {
                 analyst: state.analyst.as_ref().map(|analyst| analyst.info()),
                 restarted: false,
@@ -108,6 +117,22 @@ impl CodexVoiceSessions {
             &previous_environment,
         )?;
         let Some(previous) = state.analyst.clone() else {
+            // While Chet is stopped, clear any prior start problem whenever the
+            // saved configuration changes, except keep `claude_workspace_untrusted`
+            // until Chet leaves Claude (unrelated Claude tweaks do not resolve trust).
+            let mut slot = self
+                .chet_start_problem
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let keep_untrusted = candidate_runtime.runtime == cccc_contracts::ActorRuntime::Claude
+                && slot
+                    .as_ref()
+                    .and_then(|problem| problem.get("code"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("claude_workspace_untrusted");
+            if !keep_untrusted {
+                slot.take();
+            }
             return Ok(AnalystSettingsOutcome {
                 analyst: None,
                 restarted: false,
@@ -115,11 +140,9 @@ impl CodexVoiceSessions {
                 discarded_work: false,
             });
         };
-        // A referenced Runtime Profile can be deleted or become invalid while a warm Analyst is
-        // still alive. Preserve the exact effective launch snapshot so administrators can recover
-        // to a valid Custom/Profile setting and rollback safely if the replacement fails.
-        let previous_runtime =
-            resolved_previous_runtime.unwrap_or_else(|| previous.launch_runtime());
+        // Linked Profiles can change while Chet is running. The old session ID belongs to the
+        // launch configuration that originally opened it, including its provider storage root.
+        let previous_runtime = previous.launch_runtime();
 
         let materialized = (previous.analyst.tui_ready() || previous.analyst.structured_only())
             && previous.analyst.resumable();
@@ -127,8 +150,13 @@ impl CodexVoiceSessions {
             &previous_runtime,
             &candidate_runtime,
         );
-        let resume_thread_id =
-            (materialized && !identity_changed).then(|| previous.analyst.thread_id().to_owned());
+        let previous_resume = materialized.then(|| previous.resume_target());
+        let resume = if identity_changed {
+            None
+        } else {
+            previous_resume.clone()
+        };
+        let resumed = resume.is_some();
         if previous.retire_for_replacement().await.is_err() {
             let pending = self.replacement_recovery_pending();
             if restore_configuration(home, &previous_settings, &previous_environment).is_err() {
@@ -150,12 +178,8 @@ impl CodexVoiceSessions {
             home,
             workdir.clone(),
             candidate_runtime,
-            resume_thread_id.clone(),
-            if resume_thread_id.is_some() {
-                "ready"
-            } else {
-                "waiting"
-            },
+            resume,
+            if resumed { "ready" } else { "waiting" },
             warning,
         )
         .await;
@@ -163,21 +187,31 @@ impl CodexVoiceSessions {
             Ok(candidate) => Arc::new(candidate),
             Err(candidate_error) => {
                 restore_configuration(home, &previous_settings, &previous_environment)?;
-                let restored = persistence::launch_exact(
+                let restored = match persistence::launch_exact(
                     home,
                     workdir,
                     previous_runtime,
-                    materialized.then(|| previous.analyst.thread_id().to_owned()),
+                    previous_resume,
                     if materialized { "ready" } else { "waiting" },
                     "analyst_configuration_rollback".into(),
                 )
                 .await
-                .map(Arc::new)
-                .map_err(|restore_error| {
-                    anyhow!(
-                        "Chet's new Runtime failed: {candidate_error}; the previous Runtime could not be restored: {restore_error}"
-                    )
-                })?;
+                {
+                    Ok(restored) => Arc::new(restored),
+                    Err(restore_error) => {
+                        let reason = start_error::authentication_refused(&candidate_error);
+                        if reason.is_some()
+                            && reason == start_error::authentication_refused(&restore_error)
+                        {
+                            return Err(
+                                candidate_error.context(start_error::PreviousRuntimeStopped)
+                            );
+                        }
+                        return Err(anyhow!(
+                            "Chet's new Runtime failed: {candidate_error}; the previous Runtime could not be restored: {restore_error}"
+                        ));
+                    }
+                };
                 state.analyst = Some(Arc::clone(&restored));
                 restored.start_monitor(home.clone(), Arc::clone(&self.chet_history_write_failed));
                 if let Err(error) = persistence::persist_analyst(home, &restored, materialized) {
@@ -194,9 +228,7 @@ impl CodexVoiceSessions {
         };
         state.analyst = Some(Arc::clone(&replacement));
         replacement.start_monitor(home.clone(), Arc::clone(&self.chet_history_write_failed));
-        if let Err(error) =
-            persistence::persist_analyst(home, &replacement, resume_thread_id.is_some())
-        {
+        if let Err(error) = persistence::persist_analyst(home, &replacement, resumed) {
             if replacement.retire_for_replacement().await.is_err() {
                 let pending = self.replacement_recovery_pending();
                 if restore_configuration(home, &previous_settings, &previous_environment).is_err() {
@@ -213,7 +245,7 @@ impl CodexVoiceSessions {
                     home,
                     workdir,
                     previous_runtime,
-                    materialized.then(|| previous.analyst.thread_id().to_owned()),
+                    previous_resume,
                     if materialized { "ready" } else { "waiting" },
                     "analyst_configuration_rollback".into(),
                 )
@@ -245,9 +277,9 @@ impl CodexVoiceSessions {
 
 fn save_configuration(
     home: &HomeLayout,
-    settings: &CodexVoiceAnalystSettings,
+    settings: &AgentRuntimeSettings,
     environment: &BTreeMap<String, String>,
-    previous_settings: &CodexVoiceAnalystSettings,
+    previous_settings: &AgentRuntimeSettings,
     previous_environment: &BTreeMap<String, String>,
 ) -> Result<()> {
     cccc_core::codex_voice_settings::save(home, settings)?;
@@ -265,7 +297,7 @@ fn save_configuration(
 
 fn restore_configuration(
     home: &HomeLayout,
-    settings: &CodexVoiceAnalystSettings,
+    settings: &AgentRuntimeSettings,
     environment: &BTreeMap<String, String>,
 ) -> Result<()> {
     cccc_core::codex_voice_settings::save(home, settings)?;
@@ -289,7 +321,12 @@ fn validate_replacement(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_replacement;
+    use super::super::ChetSubmitError;
+    use super::{CodexVoiceSessions, validate_replacement};
+    use cccc_contracts::{ActorRuntime, AgentRuntimeSettings};
+    use cccc_core::HomeLayout;
+    use serde_json::json;
+    use std::collections::BTreeMap;
 
     #[test]
     fn replacement_requires_separate_call_and_work_consent_boundaries() {
@@ -297,5 +334,134 @@ mod tests {
         assert!(validate_replacement(false, true, false).is_err());
         assert!(validate_replacement(false, true, true).is_ok());
         assert!(validate_replacement(true, false, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_saved_cursor_setting_can_be_echoed_or_replaced_but_never_reselected() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        home.initialize().expect("initialize");
+        let cursor = AgentRuntimeSettings {
+            runtime: ActorRuntime::Cursor,
+            runtime_mode: cccc_contracts::RuntimeMode::Acp,
+            command: vec!["old-cursor-command".into()],
+            ..Default::default()
+        };
+        cccc_core::codex_voice_settings::save(&home, &cursor).expect("legacy settings");
+        let sessions = CodexVoiceSessions::default();
+        let apply = |settings| {
+            sessions.apply_analyst_settings(&home, settings, BTreeMap::new(), vec![], false, false)
+        };
+        let echoed = apply(cursor.clone()).await.expect("echo legacy settings");
+        assert!(!echoed.restarted);
+        assert!(echoed.analyst.is_none());
+        assert!(matches!(
+            sessions.prepare_chet_for_group_input(&home).await,
+            Err(ChetSubmitError::NotStarted)
+        ));
+        assert_eq!(
+            sessions.chet_status().await["start_problem"],
+            json!({"code":"runtime_retired"})
+        );
+        let new = AgentRuntimeSettings {
+            runtime: ActorRuntime::Grok,
+            ..Default::default()
+        };
+        apply(new.clone()).await.expect("choose an active Runtime");
+        let refused = apply(cursor).await;
+        assert!(
+            refused
+                .as_ref()
+                .err()
+                .and_then(super::super::start_error::retired_runtime)
+                .is_some()
+        );
+        assert_eq!(
+            cccc_core::codex_voice_settings::load(&home).expect("settings"),
+            new
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_settings_while_stopped_clears_stale_start_problem() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let home = HomeLayout::from_path(temp.path()).expect("home");
+        home.initialize().expect("initialize");
+        let claude = AgentRuntimeSettings {
+            runtime: ActorRuntime::Claude,
+            ..Default::default()
+        };
+        cccc_core::codex_voice_settings::save(&home, &claude).expect("save initial claude");
+
+        let sessions = CodexVoiceSessions::default();
+        *sessions
+            .chet_start_problem
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(json!({
+            "code": "claude_workspace_untrusted",
+            "workspace": "/tmp/fixture-untrusted",
+        }));
+        assert_eq!(
+            sessions.chet_status().await["start_problem"]["code"],
+            "claude_workspace_untrusted"
+        );
+
+        // Saving identical settings keeps the existing startup problem.
+        sessions
+            .apply_analyst_settings(&home, claude.clone(), BTreeMap::new(), vec![], false, false)
+            .await
+            .expect("unchanged settings");
+        assert_eq!(
+            sessions.chet_status().await["start_problem"]["code"],
+            "claude_workspace_untrusted"
+        );
+
+        // Editing unrelated Claude fields (--model / generic env) keeps the workspace trust problem.
+        let claude_tweaked = AgentRuntimeSettings {
+            command: vec!["claude".into(), "--model".into(), "sonnet".into()],
+            ..claude
+        };
+        sessions
+            .apply_analyst_settings(
+                &home,
+                claude_tweaked,
+                BTreeMap::from([("UNRELATED_FLAG".into(), "1".into())]),
+                vec![],
+                false,
+                false,
+            )
+            .await
+            .expect("unrelated claude settings update");
+        assert_eq!(
+            sessions.chet_status().await["start_problem"]["code"],
+            "claude_workspace_untrusted"
+        );
+
+        // Switching away from Claude while Chet is stopped clears the stale problem immediately.
+        let codex = AgentRuntimeSettings {
+            runtime: ActorRuntime::Codex,
+            ..Default::default()
+        };
+        sessions
+            .apply_analyst_settings(&home, codex.clone(), BTreeMap::new(), vec![], false, false)
+            .await
+            .expect("switch runtime");
+        assert!(sessions.chet_status().await["start_problem"].is_null());
+
+        // For non-trust problems (e.g. start_failed / start_timeout / hermes_setup_required),
+        // any meaningful settings change while stopped clears the warning immediately.
+        *sessions
+            .chet_start_problem
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(json!({"code": "start_failed"}));
+        let codex_tweaked = AgentRuntimeSettings {
+            command: vec!["codex".into(), "--model".into(), "o3".into()],
+            ..codex
+        };
+        sessions
+            .apply_analyst_settings(&home, codex_tweaked, BTreeMap::new(), vec![], false, false)
+            .await
+            .expect("update codex settings");
+        assert!(sessions.chet_status().await["start_problem"].is_null());
     }
 }

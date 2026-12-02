@@ -42,6 +42,7 @@ mod terminal_manager;
 #[cfg(all(test, unix))]
 mod terminal_manager_tests;
 mod terminal_modes;
+mod terminal_program_status;
 mod terminal_query_responder;
 mod terminal_response_writer;
 mod terminal_sequence_tracker;
@@ -54,11 +55,11 @@ mod transcript_reader;
 
 pub use command::{
     DEEPSEEK_ACP_SDK_VERSION, DEEPSEEK_MAX_OUTPUT_TOKENS, DEEPSEEK_NODE_RANGE, DEEPSEEK_NPM_BEFORE,
-    DEEPSEEK_PACKAGE, DEEPSEEK_RELEASE_VERSION, DEEPSEEK_TURN_TIMEOUT_SECONDS,
-    canonical_deepseek_runtime_manifest, deepseek_acp_profile, deepseek_executable,
-    deepseek_external_preflight, deepseek_home, deepseek_installation_ready,
-    deepseek_managed_command, deepseek_packages_to_reinstall, default_command, detect_runtimes,
-    unicode_environment,
+    DEEPSEEK_PACKAGE, DEEPSEEK_RELEASE_VERSION, DEEPSEEK_TURN_TIMEOUT_SECONDS, QODER_ACP_VERSION,
+    VIBE_ACP_VERSION, canonical_deepseek_runtime_manifest, deepseek_acp_profile,
+    deepseek_executable, deepseek_external_preflight, deepseek_home, deepseek_installation_ready,
+    deepseek_managed_command, deepseek_packages_to_reinstall, default_command, default_command_for,
+    detect_runtimes, inherit_acp_login_environment, qoder_executable, unicode_environment,
 };
 pub use command_output::{
     CapturedOutput, capture_command, capture_command_blocking, capture_command_with_start_evidence,
@@ -72,8 +73,8 @@ pub use history_access::{
 pub use manager::{
     PtyHandoff, PtyHandoffReason, reap, release_startup_input, reset_exited_startup_input, resize,
     start, start_actor_with_history, start_with_history, start_with_history_isolated_environment,
-    status, stop, stop_all, stop_if_started_at, submit, submit_interruptible,
-    submit_sequence_for_new_kilo_viewer, submit_sequence_for_session_interruptible,
+    status, status_with_program_report, stop, stop_all, stop_if_started_at, submit,
+    submit_interruptible, submit_sequence_for_new_kilo_viewer,
     submit_sequence_for_session_with_evidence_interruptible, submit_sequence_interruptible,
     wait_for_input_ready, wait_for_new_kilo_composer, write, write_to_session_within,
 };
@@ -87,6 +88,9 @@ pub use process_tree::{
     background_tokio_command, force_terminate_owned, owned_process_recovery_pending,
     run_process_watchdog_from_args,
 };
+pub use terminal_program_status::{
+    TerminalProgramObservation, TerminalProgramReport, TerminalProgramState, TerminalProgramWait,
+};
 
 #[cfg(test)]
 crate::process_watchdog_test_entry!();
@@ -98,12 +102,14 @@ pub use process_tree::{
 pub use process_tree::{prepare_web_process_guard, protect_owned_process_groups};
 pub use session::{ActorLaunch, LaunchSpec, SessionStatus};
 pub use session_history::OutputObservation;
-pub use startup_input::required as startup_input_required;
+pub use startup_input::{
+    required as startup_input_required, resolve_antigravity_home, resolve_antigravity_home_from,
+};
 pub use terminal_attach::{TerminalAttachMode, TerminalAttachment, TerminalInput, TerminalOutput};
 pub use terminal_initial_output::{TerminalInitialOutput, TerminalInitialOutputKind};
 pub use terminal_manager::{
     attach, attach_with_size, attach_with_snapshot, attach_with_snapshot_and_size,
-    attachment_writable, resize_from_attachment,
+    attachment_writable, resize_from_attachment, terminal_size,
 };
 pub use transcript_archive::HistoryConfig;
 pub use transcript_reader::{read_latest_page, read_latest_since};

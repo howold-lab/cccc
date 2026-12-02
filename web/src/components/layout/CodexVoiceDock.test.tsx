@@ -4,6 +4,10 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { CodexVoiceSessionController } from "../../features/codexVoice/useCodexVoiceSessionController";
+import type { AcpPermission } from "../../services/api/codexVoice";
+import { CodexVoiceMobileDock } from "../../features/codexVoice/CodexVoiceShellSurfaces";
+import { chetConversationStub } from "../../features/chet/chetTestSupport";
+import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { CodexVoiceDock } from "./CodexVoiceDock";
 
 const unattended = vi.hoisted(() => ({ enabled: false, refresh: vi.fn(async () => undefined) }));
@@ -133,7 +137,7 @@ describe("CodexVoiceDock", () => {
   );
 
   it.each(["sidebar", "mobile", "collapsed"] as const)(
-    "names unattended mode in the %s dock beside Chet's own state",
+    "names unattended mode in the %s dock on its own line beside Chet's own state",
     (surface) => {
       const markup = (chetWorking = false, overrides: Partial<CodexVoiceSessionController> = {}) =>
         renderToStaticMarkup(
@@ -148,12 +152,13 @@ describe("CodexVoiceDock", () => {
         );
       unattended.enabled = true;
       try {
-        expect(markup()).toContain("modals:chet.unattendedOn");
-        expect(markup(true)).toContain("modals:chet.state.working · modals:chet.unattendedOn");
+        const idle = markup();
+        expect(idle).toContain("modals:chet.unattendedOn");
+        const working = markup(true);
+        expect(working).toContain("modals:chet.unattendedOn · modals:chet.state.working");
         // A call or something that needs a look keeps the mode named beside it.
-        expect(markup(false, { error: "Needs attention" })).toContain(
-          "layout:codexVoiceAttention · modals:chet.unattendedOn",
-        );
+        const attention = markup(false, { error: "Needs attention" });
+        expect(attention).toContain("modals:chet.unattendedOn · layout:codexVoiceAttention");
         expect(markup(false, { phase: "listening", owned: true, isEngaged: true })).toContain(
           "modals:chet.unattendedOn",
         );
@@ -161,13 +166,24 @@ describe("CodexVoiceDock", () => {
         const cannotRun = {
           readiness: { ...controller().readiness!, analyst_runtime_available: false },
         };
-        expect(markup(false, cannotRun)).toContain(
-          "layout:codexVoiceAttention · modals:chet.unattendedOn",
-        );
+        const runtimeAttention = markup(false, cannotRun);
+        expect(runtimeAttention).toContain("modals:chet.unattendedOn · layout:codexVoiceAttention");
+        if (surface !== "collapsed") {
+          // Visible docks keep unattended on its own non-truncated row so states never clip it.
+          expect(runtimeAttention).toMatch(
+            /<span data-chet-unattended="true" class="[^"]*">modals:chet\.unattendedOn<\/span>/,
+          );
+          expect(runtimeAttention).not.toMatch(
+            /<span data-chet-unattended="true" class="[^"]*truncate[^"]*">/,
+          );
+          expect(runtimeAttention).toMatch(/>layout:codexVoiceAttention<\/span>/);
+          expect(idle).not.toContain("modals:chet.subtitle");
+        }
       } finally {
         unattended.enabled = false;
       }
       expect(markup()).not.toContain("modals:chet.unattendedOn");
+      expect(markup()).not.toContain("data-chet-unattended");
       // Without the mode, a Runtime problem stays inside Chet's panel as before.
       expect(
         markup(false, {
@@ -270,6 +286,91 @@ describe("CodexVoiceDock", () => {
     expect(html).toContain('data-chet-head="working"');
   });
 
+  it.each(["sidebar", "mobile", "collapsed"] as const)(
+    "marks %s dock as needing attention when Analyst is working but waiting on a permission approval",
+    (surface) => {
+      const renderDock = (permissions: AcpPermission[]) =>
+        renderToStaticMarkup(
+          <CodexVoiceDock
+            controller={controller({
+              analystWorking: true,
+              analyst: {
+                generation: "analyst-perm",
+                tui_ready: false,
+                phase: "working",
+                last_result: "",
+                warning: "",
+                structured: true,
+                permissions,
+              },
+            })}
+            chetWorking
+            variant={surface === "mobile" ? "mobile" : "sidebar"}
+            collapsed={surface === "collapsed"}
+            onOpen={vi.fn()}
+            onStart={vi.fn()}
+          />,
+        );
+
+      unattended.enabled = true;
+      try {
+        const waiting = renderDock([
+          { request_id: "perm-1", kind: "permission", title: "Run command" },
+        ]);
+        expect(waiting).toContain("modals:chet.unattendedOn · layout:codexVoiceAttention");
+        expect(waiting).not.toContain("modals:chet.state.working");
+        expect(waiting).not.toContain("data-chet-head");
+
+        const resumed = renderDock([]);
+        expect(resumed).toContain("modals:chet.unattendedOn · modals:chet.state.working");
+        expect(resumed).not.toContain("layout:codexVoiceAttention");
+        expect(resumed).toContain('data-chet-head="working"');
+      } finally {
+        unattended.enabled = false;
+      }
+
+      const waitingWithoutUnattended = renderDock([
+        { request_id: "perm-1", kind: "permission", title: "Run command" },
+      ]);
+      expect(waitingWithoutUnattended).toContain("layout:codexVoiceAttention");
+      expect(waitingWithoutUnattended).not.toContain("data-chet-head");
+    },
+  );
+
+  it.each(["sidebar", "mobile", "collapsed"] as const)(
+    "marks %s dock as needing attention when Chet cannot start due to a host problem",
+    (surface) => {
+      const renderDock = (chetAttention: boolean) =>
+        renderToStaticMarkup(
+          <CodexVoiceDock
+            controller={controller()}
+            chetAttention={chetAttention}
+            variant={surface === "mobile" ? "mobile" : "sidebar"}
+            collapsed={surface === "collapsed"}
+            onOpen={vi.fn()}
+            onStart={vi.fn()}
+          />,
+        );
+
+      unattended.enabled = true;
+      try {
+        const blocked = renderDock(true);
+        expect(blocked).toContain("modals:chet.unattendedOn · layout:codexVoiceAttention");
+        expect(blocked).not.toContain("data-chet-head");
+
+        const cleared = renderDock(false);
+        expect(cleared).not.toContain("layout:codexVoiceAttention");
+        expect(cleared).toContain('data-chet-head="idle"');
+      } finally {
+        unattended.enabled = false;
+      }
+
+      const blockedWithoutUnattended = renderDock(true);
+      expect(blockedWithoutUnattended).toContain("layout:codexVoiceAttention");
+      expect(blockedWithoutUnattended).not.toContain("data-chet-head");
+    },
+  );
+
   it("keeps two stable global actions: open console and start voice", () => {
     const html = renderToStaticMarkup(
       <CodexVoiceDock controller={controller()} onOpen={vi.fn()} onStart={vi.fn()} />,
@@ -344,5 +445,77 @@ describe("CodexVoiceDock", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     expect(unattended.refresh).toHaveBeenCalledTimes(2);
     host.remove();
+  });
+
+  it("shows the mobile dock bar for every attention state even when idle and not engaged", () => {
+    const voiceFor = (
+      controllerOverrides: Partial<CodexVoiceSessionController> = {},
+      chetOverrides: Parameters<typeof chetConversationStub>[0] = {},
+    ): CodexVoiceShellState =>
+      ({
+        controller: controller(controllerOverrides),
+        chet: chetConversationStub(chetOverrides),
+        analystSettings: { hasChanges: false },
+        setAnalystSettingsActive: vi.fn(),
+        detailsOpen: false,
+        start: vi.fn(),
+        openDetails: vi.fn(),
+        closeDetails: vi.fn(),
+      }) as unknown as CodexVoiceShellState;
+
+    expect(renderToStaticMarkup(<CodexVoiceMobileDock voice={voiceFor()} />)).toBe("");
+
+    const withStartProblem = renderToStaticMarkup(
+      <CodexVoiceMobileDock
+        voice={voiceFor(
+          {},
+          {
+            status: {
+              generation: null,
+              preparing: [],
+              queued: [],
+              working: [],
+              history_write_failed: false,
+              start_problem: { code: "start_failed" },
+              owner_busy: false,
+            },
+          },
+        )}
+      />,
+    );
+    expect(withStartProblem).toContain("layout:codexVoiceAttention");
+
+    const withPermission = renderToStaticMarkup(
+      <CodexVoiceMobileDock
+        voice={voiceFor({
+          analyst: {
+            generation: "a1",
+            tui_ready: false,
+            phase: "needs_attention",
+            last_result: "",
+            warning: "",
+            structured: true,
+            permissions: [{ request_id: "p1", kind: "permission", title: "Approve" }],
+          },
+        })}
+      />,
+    );
+    expect(withPermission).toContain("layout:codexVoiceAttention");
+
+    unattended.enabled = true;
+    try {
+      const withUnavailableRuntime = renderToStaticMarkup(
+        <CodexVoiceMobileDock
+          voice={voiceFor({
+            readiness: { ...controller().readiness!, analyst_runtime_available: false },
+          })}
+        />,
+      );
+      expect(withUnavailableRuntime).toContain(
+        "modals:chet.unattendedOn · layout:codexVoiceAttention",
+      );
+    } finally {
+      unattended.enabled = false;
+    }
   });
 });

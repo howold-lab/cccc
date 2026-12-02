@@ -29,6 +29,7 @@ export function ChatFilterTabs({
   // strip has to scroll.
   const options: Array<[ChatFilter, string]> = [["all", t("filterAll")]];
   if (pinned) options.push(["pinned", t("filterPinned")]);
+  options.push(["attachments", t("filterAttachments")]);
   options.push(["user", t("filterUser")]);
   if (waiting) options.unshift(["pending_user", t("filterWaitingForYou")]);
   const shown = options.map(([key]) => key).join(" ");
@@ -72,6 +73,7 @@ export function ChatFilterTabs({
       ref={tabsRef}
       className="flex h-[44px] md:h-9 min-w-0 flex-1 md:flex-initial items-stretch gap-3 overflow-x-auto scrollbar-hide"
       style={fadeMask(more)}
+      data-chat-filters
       data-more-before={more.before || undefined}
       data-more-after={more.after || undefined}
     >
@@ -102,7 +104,7 @@ export function ChatFilterTabs({
               <span className="sr-only">{label}</span>
             </>
           ) : (
-            label
+            <span>{label}</span>
           )}
           {key === "pending_user" && waiting ? <PendingIndicatorText indicator={waiting} /> : null}
           {key === "pinned" && pinned?.count ? (

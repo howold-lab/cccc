@@ -288,6 +288,9 @@ pub(super) enum TerminalRead {
     Writable {
         attachment_id: u64,
     },
+    /// The PTY's `(cols, rows)`, which every attachment shows. An older owner
+    /// rejects it, and callers then report no size.
+    Size,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -362,6 +365,8 @@ pub(crate) struct ActorSnapshot {
     pub terminal: Option<cccc_runtime::SessionStatus>,
     // SessionStatus's public encoding deliberately omits the private launch.
     pub terminal_launch: Option<cccc_runtime::ActorLaunch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_program_status: Option<cccc_runtime::TerminalProgramObservation>,
     pub managed_status: Option<crate::ops::local_headless::HeadlessStatus>,
     pub provider_exited: bool,
     pub workspace: Option<crate::ops::actor_runtime::LaunchWorkspace>,

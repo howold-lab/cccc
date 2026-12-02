@@ -50,6 +50,7 @@ interface ModalState {
   relaySource: RelaySource | null;
   contextTaskId: string | null;
   groupConnectionsId: string | null;
+  existingSessionsGroupId: string | null;
   /** The Group the capability center was opened for; "" opens it without one, null keeps it closed. */
   capabilityCenterGroupId: string | null;
   presentationViewer: PresentationViewerState | null;
@@ -67,12 +68,14 @@ interface ModalState {
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
     voiceAnalyst?: boolean;
+    checkRelease?: boolean;
     nonce: number;
   } | null;
 
   // Actions
   openModal: (name: keyof ModalState["modals"]) => void;
   closeModal: (name: keyof ModalState["modals"]) => void;
+  openExistingSessions: (groupId: string) => void;
   openSettingsTarget: (target: {
     scope?: "group" | "global";
     tab?: string;
@@ -81,6 +84,7 @@ interface ModalState {
     voiceSection?: "secretary" | "realtime";
     voiceAudio?: boolean;
     voiceAnalyst?: boolean;
+    checkRelease?: boolean;
   }) => void;
   clearSettingsTarget: () => void;
   openCodexVoiceSettings: () => void;
@@ -120,6 +124,7 @@ export const useModalStore = create<ModalState>((set) => ({
   relaySource: null,
   contextTaskId: null,
   groupConnectionsId: null,
+  existingSessionsGroupId: null,
   capabilityCenterGroupId: null,
   presentationViewer: null,
   presentationPin: null,
@@ -129,13 +134,24 @@ export const useModalStore = create<ModalState>((set) => ({
   editingActorSection: null,
   settingsTarget: null,
 
-  openModal: (name) => set((state) => ({ modals: { ...state.modals, [name]: true } })),
+  openModal: (name) =>
+    set((state) => ({
+      modals: { ...state.modals, [name]: true },
+      ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
+    })),
 
   closeModal: (name) =>
     set((state) => ({
       modals: { ...state.modals, [name]: false },
       ...(name === "context" ? { contextTaskId: null } : {}),
       ...(name === "settings" ? { settingsTarget: null } : {}),
+      ...(name === "addActor" ? { existingSessionsGroupId: null } : {}),
+    })),
+
+  openExistingSessions: (groupId) =>
+    set((state) => ({
+      modals: { ...state.modals, addActor: true },
+      existingSessionsGroupId: groupId,
     })),
 
   openSettingsTarget: (target) =>
@@ -150,10 +166,14 @@ export const useModalStore = create<ModalState>((set) => ({
         voiceSection: target.voiceSection,
         voiceAudio: target.voiceAudio,
         voiceAnalyst: target.voiceAnalyst,
+        checkRelease: target.checkRelease,
         nonce: Date.now(),
       },
     })),
   clearSettingsTarget: () => set({ settingsTarget: null }),
+  // Chet's gear opens Chet's own Runtime tab. The call tabs only apply during voice calls,
+  // and someone who only types to Chet should land on what runs it; a call problem still
+  // opens the call preferences through openSettingsTarget.
   openCodexVoiceSettings: () =>
     set((state) => ({
       modals: { ...state.modals, settings: true },
@@ -161,6 +181,7 @@ export const useModalStore = create<ModalState>((set) => ({
         scope: "global",
         tab: "voice",
         voiceSection: "realtime",
+        voiceAnalyst: true,
         nonce: Date.now(),
       },
     })),

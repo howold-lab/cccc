@@ -6,6 +6,261 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.4.64]
+
+### Added
+
+- **Settings → IM Bridge** has a switch, on by default, that allows `/verbose`, `/relay`, `/pause`,
+  `/resume` and `/unsubscribe` in chats; when it is off, every chat of that bridge refuses them
+  without changing anything and points to CCCC. Each authorized chat shows its forwarding choice as
+  a dropdown (**All messages** or **User only**) and a **Pause** or **Resume** button, backed by
+  `POST /api/im/pause` and `POST /api/im/chat-management`; the IM status carries
+  `allow_chat_management`.
+- An **Attachments** tab beside **Pinned** lists every message with attachments in the Group's
+  history, newest first, with previews and **Show in chat**. `ledger_search` accepts
+  `has_attachments: true`.
+- Member views show the state a terminal program reports for itself when no matching managed or
+  hook state is available, naming the terminal as the source (`terminal_program_status` on
+  `actor_list` rows and `actor.activity`; based on GitHub #244). The sign-in wait was checked end to
+  end with Antigravity CLI 1.5.20 on Linux.
+- The terminal view has a layout button that caps a page at the automatic layout, two side by side
+  or one agent.
+- When starting an Antigravity ACP session shows its sign-in error, the error stays until dismissed
+  and offers the sign-in command with a copy key (GitHub #243).
+
+### Changed
+
+- IM configuration reads (`GET /api/im/config`, `im_config`) no longer return saved literal
+  credentials and list the saved slots in `saved_secrets`. The Group projection (`group_show`,
+  `GET /api/v1/groups/{id}`, the MCP `cccc_group` tool and Group write responses) omits `im` and
+  `im_bridge`. Credentials remain in the Group's configuration under `CCCC_HOME`.
+- Saving an IM configuration keeps a credential left empty only for the same platform and
+  destination (the Mattermost site including its path, or the Feishu region); a destination change
+  needs that platform's required credentials again. From the Web, only an instance administrator
+  can set a new environment variable reference. **Settings → IM Bridge** no longer fills in saved
+  credentials.
+- The `mentions` and `to_user_only` relays no longer forward the record of a message the Group sent
+  to another Group (a `chat.message` with `dst_group_id`), and that record no longer ends a
+  bridge's processing feedback; `all` still forwards it.
+- The terminal view again fits up to four agents per page, as a 2×2 grid from a 1121 × 721 pixel
+  work area.
+- Creating a task again from the same caller with the same `client_request_id` but a different
+  title fails as `invalid_args` naming the existing task; tasks store
+  `client_request_title_sha256`.
+- `group_set_foreman` returns `runtime_retired` when assigning a new Foreman on a retired runtime;
+  keeping the current Foreman stays allowed. **Make Foreman** is disabled for such a member.
+- WebP images CCCC sends to DingTalk are converted to PNG first, recognized by their RIFF/WEBP
+  signature, with bounded conversion (GitHub #241).
+- The `cccc_message_send` description says that `dst_group_id` alone selects a Group on the same
+  instance, and the Discord guide matches the current Developer Portal.
+
+### Fixed
+
+- The **Back to latest** button no longer lands on the message scrollbar.
+- The **Allow bridge settings commands in chats** and **Check for updates automatically** switches
+  and each IM chat's **Pause** or **Resume** button keep keyboard focus while saving.
+- Save and start failures in **Settings → IM Bridge** show for every platform.
+- On phones, the controls of an IM chat row wrap instead of running past the screen edge.
+
+## [0.4.63]
+
+### Added
+
+- Supported official installations check for a new release about once a day while the Web service
+  runs and show a notice in the Web (**View update**) and the terminal interface (`/update`);
+  nothing is downloaded until you choose to update. Turn the check off in **Settings → This instance
+  → Update** or with `CCCC_DISABLE_UPDATE_CHECK=1`.
+- Qoder CLI (`qoder`, 1.1.101 or newer) and Mistral Vibe (`vibe`, 3.1.5 or newer) runtimes, each in
+  its own terminal or as a managed ACP session, with the runtime's auto-approval requested by
+  default. Actor responses can carry the read-only `runtime_confirmation_pause_reason`
+  (`qoder_login_required` or `vibe_credentials_required`).
+- Search is a mode of the message area with **Today**, **Last 7 days**, **Last 30 days**, **Custom
+  dates**, **To** and **Task** filters, result navigation in the conversation and highlighted terms.
+  `ledger_search` and `ledger_window` accept `kind=messages`, also available as `cccc ledger search
+  --kind messages`.
+- **Make Foreman** in a member's settings while the Group is stopped, backed by the daemon operation
+  `group_set_foreman` and `POST /api/v1/groups/{group_id}/foreman`.
+- Failed or ambiguous `runtime.delivery` receipts may carry a stable `reason_code`, and recipients
+  in `obligation_status` may carry `delivery_reason_code`; the Web explains common failures and next
+  steps in English, Chinese and Japanese.
+- On a phone, swipe sideways over an attachment to move between the attachments of a message; on a
+  desktop, drag an image shown at fit size sideways to do the same.
+- The daemon's ping advertises `actor_avatar_update`.
+
+### Changed
+
+- Keyword search matches every whitespace-separated term as a case-insensitive substring of message
+  or notification content; field names, envelope IDs, sender and recipient metadata and quoted text
+  no longer match. Agents' `cccc_message_history` with `query` matches the same way.
+- The interface moves to a warm paper-and-ink palette with proportional type. Selections, tabs,
+  statuses and notices each use one look; desktop controls use two default sizes; Settings pages
+  read as grouped blocks. At widths of 768 px and up, the sidebar's dot texture frames the window
+  and the messages and right panel sit in it as flat sheets.
+- Adding and editing an agent share one **Run type** picker and an **Advanced** section grouped into
+  **Launch**, **Capabilities** and **Runtime Profile**; the runtime picker sorts by name. The
+  **Delivery**, **Messaging**, **Transcript** and **Developer** settings save only after a change.
+- In desktop chat, typing after a click in the message area goes to the composer. The send-key
+  choice also applies to the answer box of a reply request and to Chet's composer.
+- Skills and MCP share the capability center's **Library**; **Needs setup** appears at the top of
+  **Recommended** when an item needs attention.
+- Automation rules and snippets open inside Settings, unsaved edits are protected, and switching a
+  rule's action keeps its schedule. A repeating rule with an operational action now opens with its
+  saved schedule and a notice instead of being switched to a one-time run.
+- Local stdio MCP servers inherit a limited set of daemon variables plus the recipe's
+  `required_env`; new installations keep `{NAME}` in package arguments literally.
+- Kimi Code members using the default command start the terminal with `kimi --auto`; ACP sessions
+  follow the command's own setting.
+- A task's assignee and handoff must be a Group member or `user`. An `indexed` capability can be
+  enabled explicitly by ID; importing it does not enable it, and a dry-run import reports
+  `would_enable`.
+- After a change of Foreman, for Sends addressed only to the Foreman, a settled attempt for a
+  previous member prevents the first automatic delivery to the successor. A former Foreman's
+  catch-up skips messages that matched it only through Peers and were sent during its recorded time
+  as Foreman; a receipt of its own keeps the usual rules.
+- Chet's gear opens its **Runtime** tab, and **Message notifications** is now **Call
+  announcements**.
+
+### Removed
+
+- Cursor CLI (`cursor`) is retired: CCCC no longer discovers, sets up or launches it. Saved members,
+  Runtime Profiles and Chet or Voice Secretary settings keep their values; choosing it anew,
+  enabling such a member, starting it or delivering to it explicitly returns `runtime_retired`, and
+  `group_start` reports skipped members in `skipped_retired_actor_ids`. A Cursor process kept
+  through the update can still answer a pending request and be stopped.
+
+### Fixed
+
+- Managed Remote Access tries to reconnect after a computer restart; an old helper record that
+  points at a process number another program has taken no longer blocks it.
+- An offline Group whose members are all sessions opened in your own terminals says where those
+  sessions resume.
+- On Windows, new Grok sessions for managed members, Chet and the Voice Secretary use the ordinary
+  drive path, so Grok's own terminal can find them (GitHub #239); verified with Grok Build 1.0.96.
+- Restoring a failed send in a task view works when the composer holds only the automatic task
+  prefix.
+- The terminal interface shows **waiting for terminal** for a member stuck at its startup input
+  after the same 8-second grace period as the Web, and at once when the runtime needs a manual
+  release.
+- A headless member's raw trace names each session state in your language.
+
+## [0.4.62]
+
+### Added
+
+- Task IDs written in message text, such as `T98`, link to the Group's task: hover for its title
+  and status, activate to open its details; finished and archived tasks are dimmed. IDs in code,
+  links, paths and messages copied in from another Group stay plain.
+- Type `#` in the composer to pick a task; the task ID is inserted as plain text. Known task IDs
+  are tinted while you type.
+- **View conversation** in a task's details filters chat to that task's messages and their reply
+  context, searching the Group's full history through the new optional `task_id` filter of
+  `ledger_search`.
+- Member avatars: the runtime icon, an initials badge on one of eight palette colours, or an
+  uploaded image (PNG, JPEG, GIF, WebP, BMP, AVIF or ICO, at most 2 MiB; SVG refused). Agents on
+  this instance can change their own avatar with `cccc_actor_avatar` or `cccc actor avatar`; the daemon operation
+  is `actor_avatar_update`. In the Edit dialog, **Save** applies new initials when nothing else
+  changed and otherwise asks you to apply them first.
+- Message audio clips with a known duration get a seek bar and an elapsed/total readout.
+
+### Changed
+
+- Removing a member closes the unanswered parts of the local reply requests it sent in that
+  Group (`requester_removed`), and the removal confirmation says so; waiting questions left from
+  earlier removals offer **Close**.
+- With unattended mode on, an administrator's sidebar badges separate requests that need you from
+  requests Chet is handling (`include_chet_breakdown` on `user_reply_requests_summary`).
+- Chet start failures report Hermes setup, start timeouts and other failures in plain language;
+  late results from a runtime you switched away from are ignored.
+- **Add Agent** puts **CCCC managed**, **Web Model** and **Add existing sessions** in top-level
+  tabs; Agent settings are reorganized with one collapsible **Advanced** section.
+- The terminal view shows up to two terminals at full height per page and hides the composer
+  while keeping its draft.
+- The sidebar shows running, idle, paused and unknown status in a small line under the Group name,
+  with larger names and even spacing; the collapsed rail fades stopped, offline and paused Groups.
+
+### Fixed
+
+- The in-panel close control for Resources, Workspace Files and Presentation returns keyboard
+  focus to its desktop toolbar button; Escape in Resources does the same.
+- Dragging to resize the composer works again, including after reloading on the terminal view.
+- Chet no longer opens a second scroll area that could hide the composer.
+- Fixed a navigation error when Chrome had already reached the requested URL.
+- Long Japanese settings choices and the Copy Groups file label wrap on narrow phones.
+
+## [0.4.61]
+
+### Added
+
+- **Sessions on another computer** (experimental): pair a computer from **Add Agent → Add
+  existing sessions → Pair a computer** and run the copied `cccc sessions node connect` command
+  on it, with the one-time ticket. Its Codex, Claude Code, Pi and OpenCode sessions registered
+  with CCCC on that computer appear in the same list under that computer, keep their own application, account, files and approvals, and
+  exchange text with the Group they were added to. Direct pairing uses UDP; relay fallback is off by default and needs
+  Remote Access with an HTTPS public address. **Settings → This instance → Session access** lists paired
+  computers, with revoke and stop receiving. Both computers need v0.4.61. The hub's hello reports
+  the runtimes it supports, and remote Pi and OpenCode Group calls pass `hub_id`.
+- When a member accepts a **Send + Reply** handoff from another member and does not answer in
+  time, the sender also gets one reminder listing the handoffs that became overdue in that check.
+- Chet's entry asks for attention when Chet waits for a permission or its Claude Code runtime
+  waits for workspace trust.
+- Direct Group connections can create permanent, reusable invitations; each requesting Group
+  still needs approval.
+- Read-only terminal windows follow the controlling window's size when the session reports size
+  updates, and smaller windows can scroll to see the rest.
+
+### Changed
+
+- Adding running sessions moves from the sidebar's **Connect sessions** entry into a Group's
+  **Add Agent → Add existing sessions** and **New → Create from existing sessions**. Removing
+  and restoring sessions and managing paired computers move into **Settings → This instance → Session access**,
+  where sessions can also be checked again.
+- Each row of the existing-session list shows the application, title and path. A session that
+  cannot receive is marked **Unavailable to receive**, with the reason when CCCC can confirm it.
+  Sessions never checked no longer carry a diagnostic note.
+- A native foreman reading a member's terminal reads the member it asked for.
+- Common delivery and shutdown errors show guidance in English, Chinese and Japanese with the
+  original error code. **Unattended on** has its own row in Chet's entry. The Group list shows
+  the status symbol at the end of each row.
+- `cccc setup` without `--runtime` only reports how each runtime connects and what explicit setup
+  would change; it writes nothing.
+- Members that run `copilot` directly get CCCC's MCP server as a launch option, so CCCC no longer
+  checks or repairs the `cccc` entry in the user's Copilot configuration. A wrapper command still
+  needs a working MCP entry of its own.
+- Native terminal members that run `agy` directly turn off Antigravity's feedback survey for that
+  session only, unless their command already passes `--settings`. CCCC no longer writes this
+  preference into the user's Antigravity settings.
+- The FAQ explains how to remove the MCP entries CCCC wrote.
+- The Web server compresses responses with gzip instead of Brotli. In Linux tests, loading the
+  same Web UI files left much less extra memory in the daemon, with about the same amount of
+  response data.
+- In the expanded sidebar, Group list rows keep the status symbol, pending-reply count and ⋮ menu in fixed columns; running
+  Groups show a monochrome triangle, the connection count moves into the ⋮ menu, and the sidebar
+  can be dragged down to 200 px. **This computer** and **Other computers** in the existing-session
+  list switch between the two lists.
+- Settings hints say **This instance** where they meant this instance's settings.
+- Linux CI checks native sessions with Codex 0.172.0, Claude Code 2.1.332 and Kilo 7.8.32.
+- Building from source needs Rust 1.91 or newer.
+
+### Fixed
+
+- On a fresh home where Antigravity's first-run setup is not complete, a new member's first
+  messages wait until setup is finished and the chat input box is visible, instead of being typed
+  into the setup screens (#237).
+- Choosing the wrong file type for a branding image, or a file that is not a ZIP or has no Group
+  copy manifest, names the accepted formats or the **Export Group** button in English, Chinese and Japanese.
+- Presentation files, avatars, branding images, Group copy packages and chat attachments over their
+  size limit say they are too large instead of showing a parse error.
+- A session bound to a member that passes another member's ID to `cccc_headless` gets an error
+  for reads and writes instead of silently using its own state.
+- On Linux and on Apple Silicon Macs running the native arm64 build, CCCC retries reopening an
+  agent window within a ten-second window if the shared browser refuses the connection or a new
+  window after its last window closes. Verified on Linux.
+- Only reminders CCCC itself sent count as reminders.
+- An expired Pi interaction no longer shows in the control panel or blocks new ones.
+- A preview shortened for a native notification ends with "…".
+- Developer diagnostics and log loading follow the saved developer setting.
+- On Windows, each daemon readiness check during startup is bounded by the startup deadline.
+
 ## [0.4.60]
 
 ### Added

@@ -107,7 +107,7 @@
         },
         "query": {
           "type": "string",
-          "description": "Optional case-insensitive text search."
+          "description": "Optional case-insensitive search: every whitespace-separated word must occur in the message's visible text."
         },
         "sender": {
           "type": "string",
@@ -193,7 +193,7 @@
         },
         "dst_group_id": {
           "type": "string",
-          "description": "Target Group ID. For Connect, always also pass its dst_instance_id; IDs are not interchangeable between instances."
+          "description": "Target Group ID. Alone it sends to another Group on this instance; with dst_instance_id it is the Group on a connected instance. IDs are not interchangeable between instances."
         },
         "text": {
           "type": "string"
@@ -1417,7 +1417,7 @@
   },
   {
     "name": "cccc_actor",
-    "description": "Actor operations: list/profile_list/add/remove/start/stop/restart. Actor creation follows the caller's allowed Runtime/Profile surface.",
+    "description": "Actor operations: list/profile_list/add/remove/start/stop/restart. Actor creation follows the caller's allowed Runtime/Profile surface. Retired runtimes such as Cursor CLI stay visible on their old Actors, which can still be stopped. Choose an active Runtime when adding or starting an Actor. For unattended Qoder or Mistral Vibe work, add with runtime_mode=acp.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1484,7 +1484,7 @@
             "default",
             "acp"
           ],
-          "description": "Execution mode for Antigravity, Copilot, Devin and Cursor: default uses the native TUI; acp uses the official headless ACP adapter. Other runtimes accept only default."
+          "description": "Selects the runtime adapter. For an Actor without a Runtime Profile, omitting it selects default, the ordinary surface. Choose acp for managed headless ACP. Qoder TUI always requires a user to release startup input in Web after its input box is ready. Vibe TUI may wait on provider setup. Specify acp for unattended Qoder or Vibe agents."
         }
       },
       "required": []
@@ -1814,7 +1814,7 @@
   },
   {
     "name": "cccc_capability_import",
-    "description": "Foreman/admin governance tool to import an agent-prepared normalized capability record (mcp_toolpack or skill). Alternatively pass source_uri for a GitHub skill repository; repositories containing multiple skills/*/SKILL.md files are expanded into one CCCC skill capability per SKILL.md and may be enabled together. Use source_id=agent_self_proposed and capability_id=skill:agent_self_proposed:<stable-slug> for low-risk autonomous capsule skill proposals. Self-proposed skills must include When to use, Avoid when, Procedure, Pitfalls, and Verification sections; reuse the same capability_id for updates instead of duplicating. record.source_id is optional; empty/unknown values are normalized to manual_import. Use dry_run before unclear-risk records or immediate enablement; reuse the same capability_id to update stale/incomplete/wrong self-proposed skills instead of duplicating; import results report scope/import_action/record_changed/already_active/active_after_import; import_action is the primary create/update/unchanged signal, while record_changed only compares an existing record; already_active is the pre-import binding and active_after_import is the post-import runnable binding; when active/readiness_preview.active, do not enable again; verify activation in capability_state and read the full capsule with cccc_capability_use(capability_id=...); use scope=session for a temporary trial, scope=actor for cross-session reusable self-proposed skills, and scope=group only for shared team-wide behavior. Dry runs return readiness_preview; external capability actionability follows external capability safety mode.",
+    "description": "Foreman/admin governance tool to import an agent-prepared normalized capability record (mcp_toolpack or skill). Alternatively pass source_uri for a GitHub skill repository; repositories containing multiple skills/*/SKILL.md files are expanded into one CCCC skill capability per SKILL.md and may be enabled together. Use source_id=agent_self_proposed and capability_id=skill:agent_self_proposed:<stable-slug> for low-risk autonomous capsule skill proposals. Self-proposed skills must include When to use, Avoid when, Procedure, Pitfalls, and Verification sections; reuse the same capability_id for updates instead of duplicating. record.source_id is optional; empty/unknown values are normalized to manual_import. Use dry_run before unclear-risk records or immediate enablement; reuse the same capability_id to update stale/incomplete/wrong self-proposed skills instead of duplicating; import results report scope/import_action/record_changed/already_active/active_after_import; import_action is the primary create/update/unchanged signal, while record_changed only compares an existing record; already_active is the pre-import binding and active_after_import is the post-import runnable binding; when active/readiness_preview.active, do not enable again; verify activation in capability_state and read the full capsule with cccc_capability_use(capability_id=...); use scope=session for a temporary trial, scope=actor for cross-session reusable self-proposed skills, and scope=group only for shared team-wide behavior. Dry runs return readiness_preview. An indexed import leaves activation to explicit enable by ID. Existing active bindings remain usable, subject to ordinary qualification and block checks.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2555,7 +2555,7 @@
         },
         "client_request_id": {
           "type": "string",
-          "description": "Create only. Your own id for this task. Creating again with the same id returns the task you already created instead of a second one, so a retry is safe."
+          "description": "Create only. Your own id for this task. Creating again with the same id and the title you first gave returns the task you already created instead of a second one, so a retry is safe; the same id with another title fails, so give each new task its own id."
         },
         "parent_ref": {
           "type": "string",
@@ -2563,7 +2563,7 @@
         },
         "assignee": {
           "type": "string",
-          "description": "The actor responsible for the task. On create or update, a peer may assign only itself; the foreman or the user may assign anyone. With action=list, lists only this actor's tasks."
+          "description": "The actor responsible for the task: a current group member actor_id or \"user\"; anything else is rejected with the valid ids. On create or update, a peer may assign only itself; the foreman or the user may assign anyone. With action=list, lists only this actor's tasks."
         },
         "priority": {
           "type": "string"
@@ -2593,7 +2593,7 @@
         },
         "handoff_to": {
           "type": "string",
-          "description": "Actor the task is handed to. Besides the foreman and the user, only the assignee or the handoff target may update, move, restore or delete a task; a peer may also claim a planned or active task that has neither by assigning itself."
+          "description": "Actor the task is handed to: a current group member actor_id or \"user\", same validation as assignee. Besides the foreman and the user, only the assignee or the handoff target may update, move, restore or delete a task; a peer may also claim a planned or active task that has neither by assigning itself."
         },
         "notes": {
           "type": "string",
@@ -2657,7 +2657,7 @@
   },
   {
     "name": "cccc_backlog",
-    "description": "The project's backlog file: long-lived topics and ideas; tasks made from an entry track the work on it. action=get|add|edit|move|close|promote|use|create|exclude. get lists the sections and entry titles with their linked tasks; pass entry to read one entry in full. The other actions need scope_key, scope_url and path from your last get (use and create take the path of the file to choose); edit, move, close and promote also need its sha256 as if_file_sha256, and a stale one returns backlog_file_conflict, so get again. promote starts a task from an entry, or returns the entry's unfinished task. close moves an entry to Closed with a one-line outcome. use and create choose the file, and exclude adds a local Git exclude rule for it (a file Git already tracks is refused); these three are for the foreman or the user.",
+    "description": "The project's backlog file: long-lived topics and ideas; tasks made from an entry track the work on it. action=get|add|edit|move|close|promote|use|create|exclude. get lists open entry titles and linked tasks and gives an entry_count for each Closed section. Pass entry to read any entry in full. The other actions need scope_key, scope_url and path from your last get (use and create take the path of the file to choose); edit, move, close and promote also need its sha256 as if_file_sha256, and a stale one returns backlog_file_conflict, so get again. promote starts a task from an entry, or returns the entry's unfinished task. close moves an entry to Closed with a one-line outcome. use and create choose the file, and exclude adds a local Git exclude rule for it (a file Git already tracks is refused); these three are for the foreman or the user.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2702,7 +2702,7 @@
         },
         "entry": {
           "type": "object",
-          "description": "The entry to read or change: {\"id\": ...} for an entry with an id, or {\"line\": ...}, its heading line from get, for one without.",
+          "description": "The entry to read or change: {\"id\": ...} for an entry with an id, or {\"line\": ...}, its heading line, for one without.",
           "properties": {
             "id": {
               "type": "string"
@@ -2894,8 +2894,60 @@
     }
   },
   {
+    "name": "cccc_actor_avatar",
+    "description": "Change your own avatar in this Group: mode=badge shows one or two characters on a palette color (initials default to the first two characters of your title, color to one picked from your ID); mode=image uses a PNG, JPEG, GIF, WebP, BMP, AVIF or ICO file of at most 2 MiB from your workspace on this computer; mode=default returns to the runtime icon. You can only change your own avatar.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "group_id": {
+          "type": "string",
+          "description": "Working group ID (optional if CCCC_GROUP_ID is set)"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "badge",
+            "image",
+            "default"
+          ]
+        },
+        "initials": {
+          "type": "string",
+          "description": "mode=badge: one or two characters, such as Fe."
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "slate",
+            "rust",
+            "amber",
+            "olive",
+            "teal",
+            "cobalt",
+            "plum",
+            "rose"
+          ],
+          "description": "mode=badge: palette color."
+        },
+        "path": {
+          "type": "string",
+          "description": "mode=image: image file, relative to or inside your workspace."
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "cccc_headless",
-    "description": "Headless runner control: action=status|set_status.",
+    "description": "Headless runner control: action=status|set_status. A bound session reads or updates only its own status. To check another member, use cccc_actor(action=\"list\") and look at that member's effective_working_state and effective_working_reason.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2905,7 +2957,7 @@
         },
         "actor_id": {
           "type": "string",
-          "description": "Actor whose headless state to read or update; leave it out for your own."
+          "description": "Actor whose headless state to read or update. In a bound session, leave it out or use your own Actor ID."
         },
         "action": {
           "type": "string",
@@ -2997,17 +3049,13 @@
   },
   {
     "name": "cccc_terminal",
-    "description": "Terminal diagnostics: action=tail.",
+    "description": "Read a member's retained terminal output within the Group's transcript visibility settings.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "group_id": {
           "type": "string",
           "description": "Working group ID (optional if CCCC_GROUP_ID is set)"
-        },
-        "actor_id": {
-          "type": "string",
-          "description": "Actor whose terminal to inspect; leave it out for your own."
         },
         "action": {
           "type": "string",
@@ -3017,7 +3065,8 @@
           "default": "tail"
         },
         "target_actor_id": {
-          "type": "string"
+          "type": "string",
+          "description": "Actor ID of the member whose terminal output to read."
         },
         "max_chars": {
           "type": "integer",

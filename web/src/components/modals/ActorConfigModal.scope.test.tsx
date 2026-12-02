@@ -72,7 +72,6 @@ vi.mock("../SelectCombobox", () => ({
     </select>
   ),
 }));
-vi.mock("../SearchModal", () => ({ SearchModal: () => null }));
 vi.mock("../layout/MobileMenuSheet", () => ({ MobileMenuSheet: () => null }));
 vi.mock("./CreateGroupModal", () => ({ CreateGroupModal: () => null }));
 vi.mock("./GroupEditModal", () => ({ GroupEditModal: () => null }));
@@ -86,6 +85,7 @@ import { useFormStore, useGroupStore, useModalStore, useUIStore } from "../../st
 import { setAuthToken } from "../../services/api/base";
 import { actorProfileIdentityKey } from "../../utils/actorProfiles";
 import { updateActorHelpNote } from "../../utils/helpMarkdown";
+import { BASIC_MCP_CONFIG_SNIPPET } from "../../utils/mcpConfigSnippets";
 import * as switchState from "../../features/runtimeSwitch/runtimeSwitchState";
 
 let host: HTMLDivElement;
@@ -152,10 +152,32 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   setAuthToken("");
 });
-const render = async (key = "g_a") => {
+// The working directory is one summary line, and the edit dialog's advanced settings are
+// closed, until the user asks for them. These tests are about what lies behind both.
+const revealFolded = async () => {
+  const folded = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(
+    (node) =>
+      !node.disabled &&
+      !node.closest("[hidden],.hidden") &&
+      (node.textContent === "workingDirectoryChange" ||
+        (node.getAttribute("aria-expanded") === "false" &&
+          node.textContent?.startsWith("sectionAdvanced"))),
+  );
+  for (const node of folded) await act(async () => node.click());
+};
+const renderModal = async (key = "g_a") => {
   await act(async () => root.render(<ActorConfigModal key={key} {...props} />));
 };
+const render = async (key = "g_a") => {
+  await renderModal(key);
+  await revealFolded();
+};
+const advancedDisclosure = () =>
+  document.querySelector<HTMLButtonElement>(
+    '[data-actor-config-row="advanced"] button[aria-expanded]',
+  )!;
 const choose = async (value: string) => {
+  await revealFolded();
   const select = document.querySelector<HTMLSelectElement>(
     'select[aria-label="workingDirectory"]',
   )!;
@@ -168,6 +190,25 @@ const create = () =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (button) => button.textContent === (props.useProfile ? "createFromProfile" : "addAgent"),
   )!;
+
+it.each(["qoder", "vibe"] as const)(
+  "preselects ACP for a new %s agent and saves TUI when chosen",
+  async (runtime) => {
+    props = { ...props, runtime };
+    await renderModal();
+    const select = document.querySelector<HTMLSelectElement>('select[aria-label="acpMode.label"]')!;
+    expect(select.value).toBe("acp");
+    await act(async () => create().click());
+    expect(props.onCreate).toHaveBeenLastCalledWith(null, "acp", "");
+    await act(async () => {
+      select.value = "default";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => create().click());
+    expect(props.onCreate).toHaveBeenLastCalledWith(null, "default", "");
+  },
+);
+
 it("follows the Group by default and sends a fixed scope independently of runtime Profiles", async () => {
   await render();
   await act(async () => create().click());
@@ -233,12 +274,81 @@ it("does not silently retarget a removed selection to the remaining Group direct
   expect(create().disabled).toBe(false);
 });
 
+it("groups create's command, connection, and environment settings under one Launch tab", async () => {
+  await renderModal();
+  await act(async () => advancedDisclosure().click());
+  const panel = () => document.getElementById(advancedDisclosure().getAttribute("aria-controls")!)!;
+  const tabLabels = () =>
+    [...panel().querySelectorAll('[role="tab"]')].map((node) => node.textContent);
+  expect(tabLabels()).toEqual(["launchSection", "capabilitiesSection", "profileToolsSection"]);
+  expect(panel().textContent).toContain("commandSection");
+  expect(panel().textContent).toContain("secretsSection");
+  expect(panel().textContent).not.toContain("runtimeSetupSection");
+
+  props = { ...props, runtime: "custom" };
+  await renderModal();
+  expect(tabLabels()).toEqual(["launchSection", "capabilitiesSection", "profileToolsSection"]);
+  expect(panel().textContent).toContain("runtimeSetupSection");
+  const setupNotice = panel().querySelector('[data-settings-notice="warning"]');
+  expect(setupNotice?.querySelector("pre code")?.textContent).toBe(BASIC_MCP_CONFIG_SNIPPET);
+  expect(setupNotice?.textContent).toContain("restartAfterConfig");
+  expect(panel().textContent).toContain("secretsSection");
+});
+
+it("keeps create's staged changes when folded and starts a new visit on the main form", async () => {
+  await renderModal();
+  const panel = () => document.getElementById(advancedDisclosure().getAttribute("aria-controls")!)!;
+  expect(advancedDisclosure().textContent).toBe("sectionAdvanced");
+  expect(panel().hidden).toBe(true);
+  expect(button("runtimeSwitch.managed")?.getAttribute("aria-pressed")).toBe("true");
+
+  await act(async () => advancedDisclosure().click());
+  expect(panel().hidden).toBe(false);
+  expect(button("launchSection")?.getAttribute("aria-selected")).toBe("true");
+  const environment = panel().querySelector("textarea")!;
+  props = { ...props, secretsSetText: "FIXTURE_KEY=synthetic" };
+  await renderModal();
+  await act(async () => advancedDisclosure().click());
+  expect(panel().hidden).toBe(true);
+  expect(advancedDisclosure().textContent).toBe("sectionAdvancedadvancedChanged.environment");
+  await act(async () => advancedDisclosure().click());
+  expect(panel().querySelector("textarea")).toBe(environment);
+  expect(environment.value).toBe("FIXTURE_KEY=synthetic");
+
+  await act(async () => button("common:cancel")!.click());
+  expect(props.onCancel).toHaveBeenCalledOnce();
+  props = { ...props, isOpen: false, secretsSetText: "" };
+  await renderModal();
+  props = { ...props, isOpen: true };
+  await renderModal();
+
+  expect(advancedDisclosure().textContent).toBe("sectionAdvanced");
+  expect(panel().hidden).toBe(true);
+  expect(button("runtimeSwitch.managed")?.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("labels the next launch directory before and after closing without saving a new pin", async () => {
+  await renderModal();
+  expect(document.body.textContent).toContain("workingDirectoryEffective: /fixture/a");
+  await choose("s_b");
+  expect(document.body.textContent).toContain("workingDirectoryEffective: /fixture/b");
+
+  props = { ...props, isOpen: false };
+  await renderModal();
+  props = { ...props, isOpen: true };
+  await renderModal();
+
+  expect(document.body.textContent).toContain("workingDirectoryEffective: /fixture/a");
+  expect(props.onCreate).not.toHaveBeenCalled();
+});
+
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (node) => node.textContent === label && !node.closest("[hidden]"),
+    (node) => node.textContent === label && !node.closest("[hidden],.hidden"),
   );
 
 async function stageFixtureSecret() {
+  await revealFolded();
   await act(async () => button("secretManager.addVariable")!.click());
   const panel = host.querySelector<HTMLElement>('[aria-label="secretManager.title"]')!;
   const key = panel.querySelector<HTMLInputElement>("label input")!;
@@ -258,16 +368,71 @@ async function stageFixtureSecret() {
   await act(async () => button("secretManager.addVariable")!.click());
 }
 
-it("offers the existing session join flow instead of an unused create form for native sessions", async () => {
+it("opens the existing-session page for the fixed Group without mounting a second dialog", async () => {
   const { isWebAdmin, webReadOnly } = useUIStore.getState();
+  const { groups } = useGroupStore.getState();
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/v1/local_sessions" || path === "/api/v1/session_nodes/sources")
+      return respond({ sources: [] });
+    if (path === "/api/v1/session_nodes")
+      return respond({ supported: true, devices: [], supported_runtimes: ["codex"] });
+    if (path.startsWith("/api/v1/groups/g_a/actors")) return respond({ actors: [] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
   try {
     useUIStore.setState({ isWebAdmin: true, webReadOnly: false });
+    useGroupStore.setState({ groups: [{ group_id: "g_a", title: "Group A" }] });
     props = { ...props, groupId: "g_a" };
     await render();
-    await act(async () => button("runtimeSwitch.native")!.click());
-    expect(button("runtimeSwitch.joinNative")).toBeDefined();
+    expect(button("runtimeSwitch.native")).toBeDefined();
+    expect(fetch).not.toHaveBeenCalled();
+    await act(async () => {
+      button("runtimeSwitch.native")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.activeElement).toBe(button("runtimeSwitch.native"));
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/v1/groups/g_a/actors");
     expect(button("addAgent")).toBeUndefined();
+    const otherComputers = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (node) => node.textContent?.startsWith("localSessions.otherComputers"),
+    )!;
+    await act(async () => otherComputers.click());
+    expect(otherComputers.getAttribute("aria-selected")).toBe("true");
+    await act(async () => button("localSessions.addDevice")!.click());
+    expect(
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+        (node) => node.textContent === "runtimeSwitch.managed" && node.closest(".hidden"),
+      ),
+    ).toBeTruthy();
+    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    await act(async () => button("sessionNodes.backToSessionList")!.click());
+    expect(button("runtimeSwitch.managed")).toBeDefined();
+    expect(button("runtimeSwitch.managed")?.closest(".hidden")).toBeNull();
     expect(props.onCreate).not.toHaveBeenCalled();
+  } finally {
+    useUIStore.setState({ isWebAdmin, webReadOnly });
+    useGroupStore.setState({ groups });
+  }
+});
+
+it.each([
+  { isWebAdmin: true, webReadOnly: true },
+  { isWebAdmin: false, webReadOnly: false },
+])("does not read existing sessions without write-capable admin access", async (access) => {
+  const { isWebAdmin, webReadOnly } = useUIStore.getState();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  try {
+    useUIStore.setState(access);
+    props = { ...props, groupId: "g_a", initialExistingSessions: true };
+    await render();
+    const tab = button("runtimeSwitch.native")!;
+    expect(tab.disabled).toBe(true);
+    await act(async () => tab.click());
+    expect(tab.getAttribute("aria-pressed")).toBe("false");
+    expect(fetch).not.toHaveBeenCalled();
   } finally {
     useUIStore.setState({ isWebAdmin, webReadOnly });
   }
@@ -484,8 +649,39 @@ async function editActor(
       />,
     ),
   );
+  await revealFolded();
   return { mutations, groupDoc, profile, fetch, saved: () => savedActor };
 }
+
+it("shows unfinished or staged advanced edits and clears the disclosure and summary on reopen", async () => {
+  const { saved } = await editActor({ capability_autoload: ["pack:fixture"] });
+  const hint = () => advancedDisclosure().querySelector("[data-changed]");
+  expect(hint()).toBeNull();
+
+  await act(async () => button("secretManager.addVariable")!.click());
+  await act(async () => advancedDisclosure().click());
+  expect(advancedDisclosure().getAttribute("aria-expanded")).toBe("false");
+  expect(hint()?.textContent).toBe("secretsSection");
+  await act(async () => advancedDisclosure().click());
+  const cancelSecret = host.querySelector<HTMLButtonElement>(
+    '[aria-label="secretManager.title"] [aria-label="common:cancel"]',
+  )!;
+  await act(async () => cancelSecret.click());
+  expect(hint()).toBeNull();
+
+  await act(async () => useFormStore.setState({ editActorCapabilityAutoloadText: "" }));
+  expect(hint()?.textContent).toBe("capabilitiesSection");
+  await stageFixtureSecret();
+  await act(async () => advancedDisclosure().click());
+  expect(advancedDisclosure().getAttribute("aria-expanded")).toBe("false");
+  expect(hint()?.textContent).toBe("secretsSection · capabilitiesSection");
+  await act(async () => advancedDisclosure().click());
+
+  await act(async () => button("common:cancel")!.click());
+  await act(async () => useModalStore.getState().openActorEditor(saved()));
+  expect(advancedDisclosure().getAttribute("aria-expanded")).toBe("false");
+  expect(hint()).toBeNull();
+});
 
 it("keeps a managed command draft when visiting the Web Model category and returning", async () => {
   await editActor({ command: ["codex", "--model", "example"] });
@@ -502,6 +698,7 @@ it.each([false, true])(
     const { mutations, groupDoc, saved } = await editActor(
       linked ? { profile_id: "codex-profile", profile_scope: "global" } : {},
     );
+    await revealFolded();
     expect(directorySelect()?.value).toBe("");
     expect(document.body.textContent).toContain("workingDirectoryEffective: /fixture/a");
     expect(button("common:done")).toBeDefined();
@@ -549,6 +746,7 @@ it("keeps the directory draft across Profile switches, cancels it, and saves Fol
   await act(async () => button("common:cancel")!.click());
   expect(mutations).toEqual([]);
   await act(async () => useModalStore.getState().openActorEditor(saved()));
+  await revealFolded();
   expect(directorySelect()?.value).toBe("s_b");
   await choose("");
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
@@ -642,6 +840,7 @@ async function setDirectoryPath(path: string) {
 }
 
 async function openDirectoryPicker() {
+  await revealFolded();
   await act(async () => button("workingDirectoryAdd")!.click());
   expect(button("workingDirectoryUse")).toBeDefined();
 }
@@ -824,6 +1023,7 @@ it.each(["actor", "group", "modal", "cancel"])(
     await act(async () =>
       pending.resolve(respond({ group_id: "g_a", scope_key: "s_c", scope: addedScope })),
     );
+    await revealFolded();
     expect(directorySelect()?.value).toBe(
       change === "actor" ? "s_a" : change === "cancel" ? "s_b" : "",
     );
@@ -858,9 +1058,11 @@ it.each(["create", "edit"])(
       }
       useGroupStore.setState({ selectedGroupId: "g_b" });
     });
+    await revealFolded();
     expect(button("workingDirectoryAdd")).toBeUndefined();
     expect(mutations).toEqual([]);
     await act(async () => useGroupStore.setState({ groupDoc: { ...groupDoc, group_id: "g_b" } }));
+    await revealFolded();
     expect(button("workingDirectoryAdd")).toBeDefined();
   },
 );
@@ -895,6 +1097,7 @@ it.each(["group", "modal"])(
     await act(async () =>
       pending.resolve(respond({ group_id: "g_a", scope_key: "s_c", scope: addedScope })),
     );
+    await revealFolded();
     expect(directorySelect()?.value).toBe("");
     expect(useGroupStore.getState().groupDoc?.scopes).toHaveLength(2);
     expect(mutations).toHaveLength(1);
@@ -913,6 +1116,7 @@ it("keeps an attached Group directory after canceling the Actor without saving i
   expect(saved().default_scope_key).toBe("");
   expect(useGroupStore.getState().groupDoc?.scopes).toHaveLength(3);
   await act(async () => useModalStore.getState().openActorEditor(saved()));
+  await revealFolded();
   expect(directorySelect()?.value).toBe("");
   expect(directorySelect()?.querySelector('option[value="s_c"]')).not.toBeNull();
 });
@@ -1160,7 +1364,6 @@ it("keeps separate create drafts when moving among managed, Web Model, and nativ
       select.value = actorProfileIdentityKey(webProfile);
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await act(async () => button("runtimeSwitch.native")!.click());
     await act(async () => button("runtimeSwitch.managed")!.click());
     expect(
       document.querySelector<HTMLSelectElement>('select[aria-label="actorProfile"]')?.value,
@@ -1327,7 +1530,7 @@ it.each(["use", "keep", "fail"] as const)(
         mutations.find((item) => item.path === "/api/v1/groups/g_a/actors/managed")?.body,
       ).toMatchObject({ profile_id: "saved-profile" });
     } else {
-      await act(async () => button("secretsSection")!.click());
+      await act(async () => button("launchSection")!.click());
       expect(host.textContent).toContain("SYNTHETIC_KEY");
     }
   },

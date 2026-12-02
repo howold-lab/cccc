@@ -14,6 +14,7 @@ const baseProps = (): Props => ({
   daemonVersion: "1.0.0",
   runtimeInfoErr: "",
   developerMode: false,
+  savedDeveloperMode: false,
   setDeveloperMode: vi.fn(),
   terminalBacklogMiB: 10,
   setTerminalBacklogMiB: vi.fn(),
@@ -24,6 +25,7 @@ const baseProps = (): Props => ({
   assistantRuntimeVisibility: "hidden",
   setAssistantRuntimeVisibility: vi.fn(),
   obsBusy: false,
+  observabilityDirty: true,
   onSaveObservability: vi.fn(),
   debugSnapshot: "",
   debugSnapshotErr: "",
@@ -66,7 +68,7 @@ const card = (title: string) =>
     (node) => node.querySelector("h3")?.textContent === title,
   )!;
 
-it("switches developer mode and gates the diagnostics on it", async () => {
+it("switches developer mode and gates the diagnostics on the saved state", async () => {
   const props = baseProps();
   await render(props);
   const toggle = host.querySelector('[role="switch"]')!;
@@ -76,15 +78,22 @@ it("switches developer mode and gates the diagnostics on it", async () => {
   expect(button("developer.refresh", card("developer.debugSnapshot")).disabled).toBe(true);
   expect(button("developer.refresh", card("developer.logTail")).disabled).toBe(true);
 
-  await render({ ...props, developerMode: true });
+  // Flipping the switch in the draft does not unlock daemon-gated diagnostics before Save.
+  await render({ ...props, developerMode: true, savedDeveloperMode: false });
+  expect(host.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("true");
+  expect(button("developer.refresh", card("developer.debugSnapshot")).disabled).toBe(true);
+  expect(button("developer.refresh", card("developer.logTail")).disabled).toBe(true);
+
+  await render({ ...props, developerMode: true, savedDeveloperMode: true });
   expect(button("developer.refresh", card("developer.debugSnapshot")).disabled).toBe(false);
-  await render({ ...props, developerMode: true, groupId: undefined });
+  expect(button("developer.refresh", card("developer.logTail")).disabled).toBe(false);
+  await render({ ...props, developerMode: true, savedDeveloperMode: true, groupId: undefined });
   // The snapshot is group scoped; without a group it cannot load.
   expect(button("developer.refresh", card("developer.debugSnapshot")).disabled).toBe(true);
   expect(host.textContent).toContain("developer.openFromGroup");
 });
 
-it("offers two- and three-way choices as one-tap segments", async () => {
+it("orders visibility choices consistently and selects log components with one click", async () => {
   const props = baseProps();
   await render(props);
   const groups = [...host.querySelectorAll('[role="radiogroup"]')];
@@ -93,8 +102,13 @@ it("offers two- and three-way choices as one-tap segments", async () => {
   );
   expect(labels).toEqual([
     ["developer.visible", "developer.hidden"],
-    ["developer.hidden", "developer.visible"],
+    ["developer.visible", "developer.hidden"],
     ["daemon", "developer.daemonDiagnostics", "web", "im"],
+  ]);
+  expect(groups.map((group) => group.querySelector('[aria-checked="true"]')?.textContent)).toEqual([
+    "developer.visible",
+    "developer.hidden",
+    "daemon",
   ]);
   await act(async () => button("developer.daemonDiagnostics").click());
   expect(props.setLogComponent).toHaveBeenCalledWith("daemon_diagnostics");
@@ -131,7 +145,7 @@ it("keeps destructive maintenance in danger cards with their guards", async () =
   await render(props);
   const danger = [...host.querySelectorAll('[data-settings-card="danger"]')];
   expect(danger.map((node) => node.querySelector("h3")?.textContent)).toEqual([
-    "developer.clearTruncate",
+    "developer.clearTruncateTitle",
     "developer.registryTitle",
   ]);
   expect(button("developer.clearTruncate", danger[0]).disabled).toBe(true);
@@ -141,6 +155,7 @@ it("keeps destructive maintenance in danger cards with their guards", async () =
   await render({
     ...props,
     developerMode: true,
+    savedDeveloperMode: true,
     registryResult: {
       dry_run: true,
       scanned_groups: 3,

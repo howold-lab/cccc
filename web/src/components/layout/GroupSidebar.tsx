@@ -29,6 +29,7 @@ import type { GroupMenuActionItem } from "./useGroupMenu";
 import type { OverviewView } from "../../stores/useOverviewStore";
 import { useQuickJumpStore } from "../../stores/useQuickJumpStore";
 import { GroupSidebarSectionHeader } from "./GroupSidebarSectionHeader";
+import { SidebarBrandName } from "./SidebarBrandName";
 import { GroupSidebarItem } from "./GroupSidebarItem";
 import { GroupSidebarSortableList } from "./GroupSidebarSortableList";
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../../stores/useUIStore";
@@ -36,7 +37,11 @@ import { useBrandingStore } from "../../stores";
 import { resolveThemeAwareLogoUrl } from "../../utils/branding";
 import { Button } from "../ui/button";
 import { IconButton } from "../ui/icon-button";
-import { getSidebarReorderActivation, groupSidebarScrollClass } from "./groupSidebarModel";
+import {
+  getSidebarReorderActivation,
+  groupSidebarListClass,
+  groupSidebarScrollClass,
+} from "./groupSidebarModel";
 import { CodexVoiceSidebarDock } from "../../features/codexVoice/CodexVoiceShellSurfaces";
 import type { CodexVoiceShellState } from "../../features/codexVoice/useCodexVoiceShell";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
@@ -44,13 +49,15 @@ import { SidebarMobileOverlay } from "./SidebarMobileOverlay";
 import { ConnectSidebar } from "../../features/connect/ConnectSidebar";
 import type { ConnectWorkbench } from "../../features/connect/useConnectWorkbench";
 
-import { LocalSessionsButton } from "../../features/localSessions/LocalSessionsButton";
 import { useVisiblePendingSummary } from "../../features/pendingReplies/useVisiblePendingSummary";
-import { aggregatePendingIndicator } from "../../features/pendingReplies/indicator";
+import {
+  aggregatePendingIndicator,
+  pendingIndicatorSummaryLabel,
+} from "../../features/pendingReplies/indicator";
 import { PendingIndicatorText } from "../../features/pendingReplies/PendingIndicator";
+import { useModalA11y } from "../../hooks/useModalA11y";
 
 export interface GroupSidebarProps {
-  canAccessLocalSessions?: boolean;
   connect?: ConnectWorkbench;
   orderedGroups: GroupMeta[];
   archivedGroupIds: string[];
@@ -85,7 +92,6 @@ export interface GroupSidebarProps {
 
 export function GroupSidebar({
   connect,
-  canAccessLocalSessions,
   orderedGroups,
   archivedGroupIds,
   selectedGroupId,
@@ -116,7 +122,13 @@ export function GroupSidebar({
   const controlsBusy = useUIStore((state) => state.busy.startsWith("group-"));
   const branding = useBrandingStore((s) => s.branding);
   const logoSrc = resolveThemeAwareLogoUrl(branding.logo_icon_url, isDark);
-  const sidebarRef = useRef<HTMLElement | null>(null);
+  const isSmallScreen = useUIStore((state) => state.isSmallScreen);
+  const drawerOpen = isSmallScreen && isOpen;
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const { modalRef: sidebarRef } = useModalA11y<HTMLElement>(drawerOpen, onClose, {
+    initialFocusRef: drawerCloseRef,
+    preventReturnScroll: true,
+  });
   const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const archivedSet = useMemo(() => new Set(archivedGroupIds), [archivedGroupIds]);
@@ -221,7 +233,7 @@ export function GroupSidebar({
       document.body.style.setProperty("cursor", "col-resize");
       document.body.style.setProperty("user-select", "none");
     },
-    [isCollapsed, sidebarWidth],
+    [isCollapsed, sidebarRef, sidebarWidth],
   );
 
   const runActionsFor = useCallback(
@@ -242,7 +254,7 @@ export function GroupSidebar({
             {
               label: t("groupAutomation"),
               icon: <ClockIcon size={15} />,
-              section: "automation",
+              section: "run",
               onClick: () => onOpenGroupAutomation(gid),
             },
           ]
@@ -361,22 +373,6 @@ export function GroupSidebar({
     );
   };
 
-  const localSessionsEntry = (collapsed: boolean) =>
-    !readOnly && canAccessLocalSessions ? (
-      <LocalSessionsButton
-        initialTargetGroupId={selectedGroupId || undefined}
-        collapsed={collapsed}
-        isDark={isDark}
-        hubName={
-          connect?.ownInstance ? instanceName(connect.ownInstance, connect.instances) : undefined
-        }
-        onSelectGroup={(groupId) => {
-          onSelectGroup(groupId);
-          if (window.matchMedia("(max-width: 767px)").matches) onClose();
-        }}
-      />
-    ) : null;
-
   const renderGroupList = useCallback(
     (groups: GroupMeta[], section: "working" | "archived") => {
       const isArchivedSection = section === "archived";
@@ -423,7 +419,7 @@ export function GroupSidebar({
         );
       }
       return (
-        <div className={classNames(isCollapsed ? "flex flex-col items-center gap-2" : "space-y-1")}>
+        <div className={groupSidebarListClass(isCollapsed)}>
           {groups.map((g) => {
             const gid = String(g.group_id || "");
             return (
@@ -557,11 +553,14 @@ export function GroupSidebar({
     <>
       <aside
         ref={sidebarRef}
+        role={drawerOpen ? "dialog" : undefined}
+        aria-modal={drawerOpen || undefined}
+        aria-label={drawerOpen ? t("workingGroups") : undefined}
+        inert={(isSmallScreen && !isOpen) || undefined}
         className={classNames(
           "h-full min-h-0 flex flex-col glass-sidebar",
           "fixed inset-y-0 left-0 z-50 md:relative md:inset-auto md:z-40",
-          isResizing ? "transition-none" : "transition-[width,transform] duration-300 ease-out",
-          isCollapsed ? "w-[60px]" : "w-[248px] md:w-[var(--sidebar-width)]",
+          isCollapsed ? "w-[60px]" : "w-[min(85vw,320px)] md:w-[var(--sidebar-width)]",
           isOpen ? "translate-x-0" : "-translate-x-full",
           "md:translate-x-0",
         )}
@@ -575,7 +574,10 @@ export function GroupSidebar({
             )}
           >
             <div
-              className={classNames("flex min-w-0 flex-1 items-center", isCollapsed ? "" : "gap-3")}
+              className={classNames(
+                "flex min-w-0 flex-1 items-center",
+                isCollapsed ? "" : "gap-3 @max-[13rem]/brand:gap-2",
+              )}
             >
               <div
                 className={classNames(
@@ -590,17 +592,16 @@ export function GroupSidebar({
                   className={classNames("object-contain", isCollapsed ? "w-6 h-6" : "h-7 w-7")}
                 />
               </div>
-              {/* A larger text size leaves the fixed-width row too narrow for the name;
-                  the logo then stands alone rather than cutting the name short. */}
               {!isCollapsed && (
-                <div className="min-w-0 flex-1 @max-[13rem]/brand:hidden">
-                  <div
-                    className="truncate text-[15px] font-semibold tracking-[-0.035em] text-[var(--color-text-primary)]"
-                    data-brand-name
-                  >
-                    {branding.product_name}
-                  </div>
-                </div>
+                <SidebarBrandName
+                  productName={branding.product_name}
+                  instanceLabel={
+                    connect?.ownInstance
+                      ? instanceName(connect.ownInstance, connect.instances)
+                      : undefined
+                  }
+                  instanceOrigin={connect?.ownInstance?.public_origin}
+                />
               )}
             </div>
 
@@ -615,7 +616,9 @@ export function GroupSidebar({
                 aria-label={t("createNewGroup")}
               >
                 <PlusIcon size={14} aria-hidden="true" />
-                {t("newGroup")}
+                {/* Fold the text label on narrow headers so the full brand name fits at 200 px;
+                    title and aria-label keep the button named, matching the collapsed rail. */}
+                <span className="@max-[13rem]/brand:hidden">{t("newGroup")}</span>
               </Button>
             )}
 
@@ -634,6 +637,7 @@ export function GroupSidebar({
                 </IconButton>
                 {/* Close button - mobile only */}
                 <IconButton
+                  ref={drawerCloseRef}
                   type="button"
                   variant="secondary"
                   size="touch"
@@ -659,7 +663,7 @@ export function GroupSidebar({
               onClick={onToggleCollapse}
               label={
                 totalPending
-                  ? `${t("expandSidebar")} · ${t("pendingRepliesIndicator", { value: totalPending.text })}`
+                  ? `${t("expandSidebar")} · ${pendingIndicatorSummaryLabel(t, totalPending)}`
                   : t("expandSidebar")
               }
             >
@@ -682,7 +686,6 @@ export function GroupSidebar({
             )}
             {overviewEntry(true, "overview")}
             {overviewEntry(true, "tasks")}
-            {localSessionsEntry(true)}
           </div>
         )}
 
@@ -703,17 +706,7 @@ export function GroupSidebar({
         {!isCollapsed && split.pinned.map(pinnedEntry)}
 
         {/* Group list */}
-        {!isCollapsed && (
-          <GroupSidebarSectionHeader
-            instanceLabel={
-              connect?.ownInstance
-                ? instanceName(connect.ownInstance, connect.instances)
-                : undefined
-            }
-            instanceOrigin={connect?.ownInstance?.public_origin}
-            action={localSessionsEntry(false)}
-          />
-        )}
+        {!isCollapsed && <GroupSidebarSectionHeader />}
         <div className={groupSidebarScrollClass(isCollapsed)}>
           {isCollapsed
             ? renderGroupList(collapsedGroups, "working")
@@ -772,7 +765,12 @@ export function GroupSidebar({
                 {t("noGroupsDescription")}
               </div>
               {!readOnly && onCreateGroup && (
-                <Button type="button" className="w-full whitespace-normal" onClick={onCreateGroup}>
+                <Button
+                  type="button"
+                  className="w-full whitespace-normal"
+                  onClick={onCreateGroup}
+                  data-create-first-group
+                >
                   {t("createFirstGroup")}
                 </Button>
               )}
@@ -806,7 +804,7 @@ export function GroupSidebar({
         )}
       </aside>
 
-      <SidebarMobileOverlay open={isOpen} onClose={onClose} />
+      <SidebarMobileOverlay open={drawerOpen} onClose={onClose} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 // UI state store (tabs, sidebar, toasts, etc.).
+import { commandInError } from "../utils/commandError";
 import { create } from "zustand";
 import type { VoiceSecretaryCaptureMode } from "../pages/chat/voice-secretary/voiceSecretaryTypes";
 import {
@@ -10,7 +11,7 @@ import { clampSidePanelWidth, SIDE_PANEL_DEFAULT_WIDTH } from "../utils/sidePane
 
 export const SIDEBAR_COLLAPSED_WIDTH = 60;
 export const SIDEBAR_DEFAULT_WIDTH = 248;
-export const SIDEBAR_MIN_WIDTH = 248;
+export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 360;
 export const SIDEBAR_MAX_VIEWPORT_PERCENT = 34;
 
@@ -22,7 +23,7 @@ interface UINotice {
   durationMs?: number;
 }
 
-export type ChatFilter = "all" | "user" | "pinned" | "pending_user";
+export type ChatFilter = "all" | "user" | "pinned" | "attachments" | "pending_user";
 /** Empty means unrestricted; entries are concrete event.by identities. */
 export type ChatSenderFilter = string[];
 
@@ -264,9 +265,11 @@ function savePendingPrompts(show: boolean): void {
   }
 }
 
-function loadSidebarWidth(): number {
+export function loadSidebarWidth(): number {
   try {
-    return clampSidebarWidth(Number(localStorage.getItem(SIDEBAR_WIDTH_KEY)));
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (raw === null || raw.trim() === "") return SIDEBAR_DEFAULT_WIDTH;
+    return clampSidebarWidth(Number(raw));
   } catch (e) {
     console.warn("Failed to read sidebar width from localStorage:", e);
     return SIDEBAR_DEFAULT_WIDTH;
@@ -346,6 +349,7 @@ function sanitizeChatSessions(value: unknown): Record<string, ChatSessionState> 
       chatFilter:
         session.chatFilter === "user" ||
         session.chatFilter === "pinned" ||
+        session.chatFilter === "attachments" ||
         session.chatFilter === "pending_user"
           ? session.chatFilter
           : "all",
@@ -465,7 +469,11 @@ export const useUIStore = create<UIState>((set) => ({
 
   showError: (msg) => {
     if (errorTimeoutId) window.clearTimeout(errorTimeoutId);
+    errorTimeoutId = null;
     set({ errorMsg: msg });
+    // An error that names a command to run stays until dismissed: eight seconds is not
+    // enough to read it, switch to a terminal and come back for the command.
+    if (commandInError(msg)) return;
     errorTimeoutId = window.setTimeout(() => {
       set({ errorMsg: "" });
       errorTimeoutId = null;

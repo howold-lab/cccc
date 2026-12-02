@@ -11,7 +11,7 @@ Native teams give you the smoothest experience inside one vendor and one session
 
 - **Cross-vendor groups** — Claude Code, Codex CLI, Grok Build, Kimi Code, ChatGPT Web, and more in one group, so you can route work to whichever model or subscription fits each role.
 - **Durable state** — groups, messages, delivery/read/reply facts, and tasks live in an append-only ledger owned by a daemon. Restarting a terminal (or your machine) does not dissolve the team.
-- **Remote operations** — check, pause, resume, and redirect a running group from Telegram, Slack, Discord, Feishu, DingTalk, WeCom, or Weixin.
+- **Remote operations** — check, pause, resume, and redirect a running group from Telegram, Slack, Discord, Mattermost, Feishu, DingTalk, WeCom, or Weixin.
 - **An audit trail** — every message and its delivery state is replayable for review and debugging.
 
 **vs. parallel task runners (worktree/task-board tools).**
@@ -92,6 +92,23 @@ Newer `cccc update --check` queries the release index and reports current and
 latest versions. Older clients only display local installation information;
 upgrading server-side metadata cannot change that already installed code.
 
+Starting in CCCC 0.4.63, official builds check the public release index about
+once a day while serving the normal Web interface. The Web and terminal
+interface share one check and one dismissible notice per CCCC instance.
+Choose **View update** in the Web or run `/update` in the terminal interface
+to check again and review the available action. In-place updates from these
+screens download the selected release after you confirm. For a pip
+installation, the update page gives the command to run in the owning Python
+environment.
+
+Scheduled checks follow the installed release channel. Pre-release
+installations receive notices for newer release candidates. To check for a
+stable release explicitly, use `cccc update --check --channel stable`.
+
+Turn off **Check for updates automatically** in **Settings → Update**, or
+start CCCC with `CCCC_DISABLE_UPDATE_CHECK=1`. Manual checks remain available.
+Development builds, CI and read-only exhibit mode skip scheduled checks.
+
 ### Why does `cccc` still start an older installation after an upgrade?
 
 CCCC does not delete commands owned by another Python environment or installer.
@@ -121,6 +138,30 @@ intentionally retains `CCCC_HOME`, so groups, ledgers, settings, credentials,
 and browser profiles remain available after reinstall. Exact macOS/Linux and
 Windows standalone steps are in the
 [distribution and migration guide](../rust-migration.md#uninstall-without-removing-user-data).
+
+CCCC does not remove the `cccc` MCP entry it wrote into another runtime's user
+configuration. Claude Code, Codex, Copilot, OpenCode, Kilo, Pi, Hermes and
+DeepSeek members get CCCC's server per launch and leave no such entry; an
+entry an earlier version wrote for Copilot can still be removed below. To clean up
+before removing the executable:
+
+1. If you connected your own Claude Code, Codex, OpenCode or Pi sessions, run
+   `cccc sessions disable --runtime <name>` for each first; see
+   [local sessions](local-sessions.md). For Codex this switches back to an
+   ordinary `cccc` entry, so remove that entry afterwards.
+2. Remove only a `cccc` entry that starts this installation's `cccc mcp`,
+   with the runtime's own command or from its file:
+   - `codex mcp remove cccc`, `copilot mcp remove cccc`,
+     `devin mcp remove -s user cccc`,
+     `kiro-cli mcp remove --name cccc --scope global`,
+     `droid mcp remove cccc`, `amp mcp remove cccc`, `auggie mcp remove cccc`,
+     `agy mcp remove cccc`.
+   - Cursor (earlier versions): the `cccc` server in `~/.cursor/mcp.json`. Kimi Code: the `cccc`
+     server in `~/.kimi-code/mcp.json` (or under `KIMI_CODE_HOME`).
+     Grok: the `[mcp_servers.cccc]` table in `~/.grok/config.toml` (or under
+     `GROK_HOME`). Cline: the `cccc` server in its
+     `cline_mcp_settings.json`, by default under `~/.cline/data/settings/`
+     (`CLINE_MCP_SETTINGS_PATH`, `CLINE_DATA_DIR` or `CLINE_DIR` move it).
 
 ### How do I upgrade from an older version (0.3.x)?
 
@@ -175,7 +216,7 @@ lock and should be stopped normally.
 ### Why does an embedded browser open a physical Chrome window on Linux?
 
 Projected browsers require `Xvfb` to stay off the host desktop. Install `xvfb` (and optionally
-`x11vnc` for the VNC viewer), run `cccc doctor`, then use **Restart ChatGPT browser**. Current CCCC
+`x11vnc` for the VNC viewer), run `cccc doctor`, then try again. Current CCCC
 fails browser startup when Xvfb is missing instead of silently falling back to the host `DISPLAY`.
 
 ## Agents
@@ -186,7 +227,7 @@ fails browser startup when Xvfb is missing instead of silently falling back to t
 - Cline CLI (`cline`)
 - Codex CLI (`codex`)
 - GitHub Copilot CLI (`copilot`)
-- Cursor CLI (`cursor-agent`)
+- DeepSeek Harness (`deepseek` / `dsh`, developer preview)
 - Devin CLI (`devin`)
 - Kiro CLI (`kiro-cli`)
 - Kilo Code CLI (`kilo`)
@@ -196,13 +237,19 @@ fails browser startup when Xvfb is missing instead of silently falling back to t
 - Hermes Agent (`hermes`)
 - Kimi Code (`kimi`)
 - OpenCode (`opencode`)
+- Pi (`pi`)
 - Amp (`amp`)
 - Auggie (`auggie`)
+- ChatGPT Web Model (`web_model`)
+- ChatGPT Dots (`chatgpt_dots`)
+- Grok Bot Web Model (`grok_web_model`)
 - Custom (manual fallback; provide your own command and MCP wiring)
+
+See [Supported Runtimes](runtimes.md) for setup details and runtime modes.
 
 ### What's the difference between Foreman and Peer?
 
-- **Foreman**: The first enabled agent. Coordinates work, receives system notifications, can manage other agents.
+- **Foreman**: The first agent in the Group's member order, whether or not it is running. Coordinates work, receives system notifications, can manage other agents. To make another member the Foreman, stop the whole Group, open that member's settings and choose **Make Foreman**; the member moves to the front of the order. A message sent only to the Foreman is not automatically delivered to the new Foreman when the previous one already received it, and messages sent only to Peers while the previous Foreman held the role are not automatically delivered to it afterwards.
 - **Peer**: Independent expert. Has their own judgment, can only manage themselves.
 
 ### How do I add a custom agent?
@@ -296,9 +343,14 @@ CCCC supports snapshot/compaction. Large blobs are stored separately in the `blo
 
 ### What does a daemon restart keep?
 
-Groups, messages and tasks are kept. Agents that CCCC started stop with the daemon, and CCCC tries
-to start a running Group's agents again, but a turn that was running does not continue. Sessions you
-started yourself keep running. See [What a daemon restart keeps](operations.md#what-a-daemon-restart-keeps).
+Groups, messages and tasks are kept. With a normal `cccc daemon stop`, agents that CCCC started stop
+with the daemon, and CCCC tries to start a running Group's agents again, though a turn that was running
+does not continue. On Linux and Apple Silicon Macs running the native arm64 build, `cccc daemon stop --keep-agents`
+(or **Keep agents running** on restart/update) keeps local managed agents and active turns running across the
+restart. ChatGPT Dots and Grok Bot Web Model agents run in the provider's cloud: CCCC keeps their saved
+connection, but marks unfinished work as unconfirmed during a restart because tool calls back to CCCC can
+fail while the daemon is down. Sessions you started yourself always keep running. See
+[What a daemon restart keeps](operations.md#what-a-daemon-restart-keeps).
 
 ### Why do git worktrees remain after an agent stops? {#why-do-git-worktrees-remain-after-an-actor-stops}
 

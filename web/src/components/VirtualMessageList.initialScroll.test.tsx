@@ -9,7 +9,10 @@ import { VirtualMessageList } from "./VirtualMessageList";
 // The opening place, bottom follow and anchor restoration run for real here; only rendering
 // and unrelated follow hooks are stubbed.
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-const virtualizerCalls = vi.hoisted(() => [] as boolean[]);
+const { virtualizerCalls, scrollToBottom } = vi.hoisted(() => ({
+  virtualizerCalls: [] as boolean[],
+  scrollToBottom: vi.fn(),
+}));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: (options: { enabled: boolean }) => {
     virtualizerCalls.push(options.enabled);
@@ -53,10 +56,7 @@ vi.mock("./virtualMessageList/MessageRows", () => ({
   ),
 }));
 vi.mock("./virtualMessageList/useBottomScrollController", () => ({
-  useBottomScrollController: () => ({
-    activeRequestRef: { current: null },
-    scrollToBottom: () => {},
-  }),
+  useBottomScrollController: () => ({ activeRequestRef: { current: null }, scrollToBottom }),
 }));
 vi.mock("./virtualMessageList/useMessageTailAutoFollow", () => ({
   useMessageTailAutoFollow: () => {},
@@ -161,6 +161,36 @@ it("leaves the place to a reader who acts before that frame", async () => {
   await act(async () => flushFrames());
   expect(anchorMarked()).toBe(false);
 });
+
+it.each([false, true])(
+  "follows a dock height change only after the reader returns to latest (returned=%s)",
+  async (returned) => {
+    const values = { ...props(), initialScrollAnchorId: undefined, showScrollButton: true };
+    await act(async () => root.render(<VirtualMessageList {...values} bottomInsetPx={54} />));
+    const log = host.querySelector<HTMLElement>('[role="log"]')!;
+    await act(async () => {
+      flushFrames();
+      flushFrames();
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -20 }));
+      log.scrollTop = 300;
+      log.dispatchEvent(new Event("scroll"));
+      flushFrames();
+    });
+    if (returned) {
+      const latest = host.querySelector<HTMLButtonElement>("[data-scroll-latest]")!;
+      await act(async () => latest.click());
+      // The explicit action resumes follow even before the browser reports a scroll.
+      log.scrollTop = 600;
+    }
+    scrollToBottom.mockClear();
+    await act(async () => root.render(<VirtualMessageList {...values} bottomInsetPx={78} />));
+    await act(async () => {
+      flushFrames();
+      flushFrames();
+    });
+    expect(scrollToBottom).toHaveBeenCalledTimes(returned ? 1 : 0);
+  },
+);
 
 it("does not move a reader from a context after they have begun scrolling", async () => {
   const onContextReady = vi.fn();
@@ -445,4 +475,44 @@ it("keeps a detached reader's place when the live list becomes virtualized", asy
     flushFrames();
   });
   expect(log.scrollTop).toBe(460);
+});
+
+it("marks a message whose whole row it shows, not one under the chrome or past the end", async () => {
+  const highlightRef: { current: ((eventId: string) => boolean) | null } = { current: null };
+  const values = {
+    ...props(),
+    initialScrollAnchorId: undefined,
+    highlightInitialScrollAnchor: false,
+    topInsetPx: 56,
+    highlightVisibleMessageRef: highlightRef,
+  };
+  await act(async () => root.render(<VirtualMessageList {...values} />));
+  const log = host.querySelector<HTMLElement>('[role="log"]')!;
+  log.getBoundingClientRect = () => ({ top: 0, bottom: 400 }) as DOMRect;
+  const place = (id: string, top: number, bottom: number) => {
+    host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.getBoundingClientRect = () =>
+      ({ top, bottom }) as DOMRect;
+  };
+  const marked = (id: string) =>
+    host.querySelector(`[data-message-id="${id}"]`)!.hasAttribute("data-highlighted");
+  place("m1", 30, 90);
+  place("m2", 120, 380);
+  let shown = true;
+  await act(async () => {
+    shown = highlightRef.current!("m1");
+  });
+  expect(shown).toBe(false);
+  expect(marked("m1")).toBe(false);
+  await act(async () => {
+    shown = highlightRef.current!("m2");
+  });
+  expect(shown).toBe(true);
+  expect(marked("m2")).toBe(true);
+  place("m2", 120, 420);
+  await act(async () => {
+    shown = highlightRef.current!("m2");
+  });
+  expect(shown).toBe(false);
+  await act(async () => root.render(<div />));
+  expect(highlightRef.current).toBeNull();
 });

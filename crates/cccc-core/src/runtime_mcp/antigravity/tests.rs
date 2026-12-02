@@ -137,7 +137,11 @@ fn ready_configuration_does_not_require_a_writable_provider_directory() {
     let path = temp.path().join(".gemini/config/mcp_config.json");
     write(&path, &json!({"mcpServers":{"cccc":ready()}}));
     let settings = temp.path().join(".gemini/antigravity-cli/settings.json");
-    write(&settings, &json!({"showFeedbackSurvey":false}));
+    let hooks = temp.path().join(".gemini/config/hooks.json");
+    let malformed = b"{broken";
+    std::fs::create_dir_all(settings.parent().expect("settings dir")).expect("settings dir");
+    std::fs::write(&settings, malformed).expect("existing settings");
+    std::fs::write(&hooks, malformed).expect("existing hook configuration");
     ensure(
         &temp.path().join("project"),
         &environment(temp.path()),
@@ -146,72 +150,46 @@ fn ready_configuration_does_not_require_a_writable_provider_directory() {
     .expect("read-only startup");
     assert!(!path.with_extension("cccc.lock").exists());
     assert!(!settings.with_extension("cccc.lock").exists());
-}
-
-#[test]
-fn setup_disables_input_consuming_surveys_and_preserves_other_preferences() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let settings = temp.path().join(".gemini/antigravity-cli/settings.json");
-    let expected = json!({"showFeedbackSurvey":false,"model":"chosen-model","enableTelemetry":true,"custom":{"keep":[1,2]}});
-    for initial in [
-        None,
-        Some(
-            json!({"showFeedbackSurvey":true,"model":"chosen-model","enableTelemetry":true,"custom":{"keep":[1,2]}}),
-        ),
-    ] {
-        if let Some(initial) = initial {
-            write(&settings, &initial);
-        }
-        disable_feedback_survey(&settings).expect("prepare input");
-        let actual = read_settings(&settings).expect("settings");
-        assert_eq!(actual["showFeedbackSurvey"], false);
-        if actual.contains_key("model") {
-            assert_eq!(Value::Object(actual), expected);
-        }
-        let before = std::fs::read(&settings).expect("read");
-        disable_feedback_survey(&settings).expect("already prepared");
-        assert_eq!(std::fs::read(&settings).expect("read"), before);
-    }
-}
-
-#[test]
-fn invalid_native_preferences_are_not_replaced() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let path = temp.path().join("settings.json");
-    for bytes in ["{broken", "[]", "null"] {
-        std::fs::write(&path, bytes).expect("write");
-        assert_eq!(
-            disable_feedback_survey(&path)
-                .expect_err("invalid preferences")
-                .kind(),
-            io::ErrorKind::InvalidData
-        );
-        assert_eq!(std::fs::read_to_string(&path).expect("read"), bytes);
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn native_preference_symlink_is_preserved() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let target = temp.path().join("shared.json");
-    let path = temp.path().join("settings.json");
-    write(&target, &json!({"showFeedbackSurvey":true,"model":"keep"}));
-    std::os::unix::fs::symlink(&target, &path).expect("symlink");
-    disable_feedback_survey(&path).expect("update target");
-    assert!(path.is_symlink());
-    assert_eq!(read_settings(&target).expect("settings")["model"], "keep");
+    assert!(!hooks.with_extension("cccc.lock").exists());
+    assert_eq!(std::fs::read(&settings).expect("read settings"), malformed);
     assert_eq!(
-        read_settings(&target).expect("settings")["showFeedbackSurvey"],
-        false
+        std::fs::read(&hooks).expect("read hook configuration"),
+        malformed
     );
-    let broken = temp.path().join("broken.json");
-    std::os::unix::fs::symlink(temp.path().join("missing.json"), &broken).expect("broken link");
-    assert!(disable_feedback_survey(&broken).is_err());
-    assert!(
-        broken.is_symlink(),
-        "do not replace user-owned broken links"
+}
+
+#[test]
+fn setup_does_not_create_or_modify_user_settings_json() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let path = temp.path().join(".gemini/config/mcp_config.json");
+    let settings = temp.path().join(".gemini/antigravity-cli/settings.json");
+
+    ensure(
+        &temp.path().join("project"),
+        &environment(temp.path()),
+        || {
+            write(&path, &json!({"mcpServers":{"cccc":ready()}}));
+            Ok(())
+        },
+    )
+    .expect("setup without creating settings.json");
+    assert!(!settings.exists());
+    assert!(!settings.with_extension("cccc.lock").exists());
+
+    let user_prefs = br#"{"showFeedbackSurvey":true,"model":"chosen-model"}"#;
+    std::fs::create_dir_all(settings.parent().expect("settings dir")).expect("settings dir");
+    std::fs::write(&settings, user_prefs).expect("write user prefs");
+    ensure(
+        &temp.path().join("project"),
+        &environment(temp.path()),
+        || panic!("already configured"),
+    )
+    .expect("setup preserves user settings.json");
+    assert_eq!(
+        std::fs::read(&settings).expect("read user prefs"),
+        user_prefs
     );
+    assert!(!settings.with_extension("cccc.lock").exists());
 }
 
 #[test]
@@ -266,4 +244,37 @@ fn concurrent_instances_do_not_race_native_registration() {
         }
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn windows_mixed_case_userprofile_override_aligns_mcp_setup_and_onboarding_gate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home_a = temp.path().join("home-a");
+    let home_b = temp.path().join("home-b");
+    let cwd = temp.path().join("project");
+    std::fs::create_dir_all(&home_a).expect("home a");
+    std::fs::create_dir_all(&home_b).expect("home b");
+    let inherited = vec![("USERPROFILE".to_owned(), home_a.display().to_string())];
+    let actor_env = BTreeMap::from([("userprofile".to_owned(), home_b.display().to_string())]);
+    let resolved = cccc_runtime::resolve_antigravity_home_from(&cwd, &actor_env, inherited, true)
+        .expect("resolved windows home");
+    assert_eq!(
+        resolved, home_b,
+        "case-insensitive Windows override must resolve both setup and gate to home B"
+    );
+    let mcp_b = home_b.join(".gemini/config/mcp_config.json");
+    let configured = ensure_in_home(&cwd, &resolved, || {
+        write(&mcp_b, &json!({"mcpServers":{"cccc":ready()}}));
+        Ok(())
+    })
+    .expect("setup in home B");
+    assert_eq!(configured, mcp_b);
+    assert!(
+        !home_a.join(".gemini/config/mcp_config.json").exists(),
+        "inherited USERPROFILE=A must not be touched when actor sets userprofile=B"
+    );
+    assert_eq!(
+        resolved.join(".gemini/antigravity-cli/cache/onboarding.json"),
+        home_b.join(".gemini/antigravity-cli/cache/onboarding.json")
+    );
 }

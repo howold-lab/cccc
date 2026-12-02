@@ -110,6 +110,23 @@ function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   });
 }
 
+it("uses a wrapping textarea for the title without allowing newline characters", () => {
+  render();
+  const label = [...host.querySelectorAll("label")].find(
+    (item) => item.querySelector("span")?.textContent === "Title",
+  );
+  const title = label?.querySelector("textarea");
+  expect(title).not.toBeNull();
+  expect(label?.querySelector("input")).toBeNull();
+
+  type(title!, "first line\nsecond line");
+  expect(current?.title).toBe("first line second line");
+
+  const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  title!.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(true);
+});
+
 it("lets long text grow with the editor rather than be dragged over", () => {
   render();
   const fields = [...host.querySelectorAll("label")]
@@ -354,7 +371,7 @@ it("says a save went through when it could not be read back, and saves again onl
 
 it("holds still while saving", () => {
   render({ syncBusy: true, hasTaskUnsaved: true });
-  expect(host.querySelector<HTMLInputElement>("input:not([type])")?.readOnly).toBe(true);
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.readOnly).toBe(true);
   expect(itemInput(1).readOnly).toBe(true);
   expect(button("Add item").disabled).toBe(true);
   expect(button("Saving…").disabled).toBe(true);
@@ -375,4 +392,16 @@ it("suggests a result for a finished task without requiring one", () => {
   });
   expect(current?.outcome).toBe("Shipped to all three platforms");
   expect(host.textContent).not.toContain("Add a short result");
+});
+
+it("offers the task's conversation for an existing task only", () => {
+  const onViewConversation = vi.fn();
+  render({ onViewConversation });
+  const open = host.querySelector<HTMLButtonElement>("[data-task-view-conversation]")!;
+  expect(open.textContent).toBe("View conversation");
+  act(() => open.click());
+  expect(onViewConversation).toHaveBeenCalledTimes(1);
+  // A task being created has no conversation yet, so its editor is given no handler.
+  render({ onViewConversation: undefined });
+  expect(host.querySelector("[data-task-view-conversation]")).toBeNull();
 });

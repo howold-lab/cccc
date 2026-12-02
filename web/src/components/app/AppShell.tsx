@@ -4,6 +4,7 @@ import { TaskOverviewPage } from "../../features/overview/TaskOverviewPage";
 import { useGroupActivityFeed } from "../../stores/useGroupActivityStore";
 import { QuickJump } from "../../features/overview/QuickJump";
 import { requestWorkspaceNavigation } from "../../stores/workspaceNavigation";
+import { canOpenExistingSessions } from "../../features/connect/existingSessionsAccess";
 import { WorkspaceNavigationDialog } from "../workspace/WorkspaceNavigationDialog";
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { useSidebarSectionsStore } from "../../stores/useSidebarSectionsStore";
@@ -102,6 +103,7 @@ type AppShellProps = {
   onOpenSidebar: () => void;
   onOpenGroupEdit: (() => void) | undefined;
   onOpenSearch: () => void;
+  searchOpen?: boolean;
   onOpenContext: () => void;
   onStartGroup: () => void;
   onOpenSettings: () => void;
@@ -189,6 +191,7 @@ export function AppShell({
   onOpenSidebar,
   onOpenGroupEdit,
   onOpenSearch,
+  searchOpen,
   onOpenContext,
   onStartGroup,
   onOpenSettings,
@@ -302,7 +305,7 @@ export function AppShell({
         onOpenOverview={(view) => useOverviewStore.getState().show(view)}
       />
       <div
-        className={`relative h-full min-h-0 transition-[grid-template-columns] duration-300 ease-out ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
+        className={`relative h-full min-h-0 ${connectEmbedded ? "" : "md:grid md:[grid-template-columns:var(--sidebar-width)_minmax(0,1fr)]"}`}
         style={shellStyle}
       >
         {!connectEmbedded ? (
@@ -322,7 +325,6 @@ export function AppShell({
             sidebarWidth={sidebarWidth}
             isDark={isDark}
             readOnly={webReadOnly}
-            canAccessLocalSessions={canAccessAccount}
             codexVoice={canUseVoice ? codexVoice : undefined}
             onSelectGroup={(groupId) => {
               useOverviewStore.getState().hide();
@@ -348,6 +350,7 @@ export function AppShell({
 
         <main
           data-group-shell
+          inert={(!connectEmbedded && isSmallScreen && sidebarOpen) || undefined}
           className="absolute inset-0 flex h-full min-h-0 flex-col overflow-hidden md:relative md:inset-auto bg-transparent md:bg-[var(--color-chat-bg)]"
         >
           {overviewOpen ? (
@@ -394,6 +397,7 @@ export function AppShell({
                 onOpenSidebar={onOpenSidebar}
                 onOpenGroupEdit={onOpenGroupEdit}
                 onOpenSearch={onOpenSearch}
+                searchOpen={searchOpen}
                 onOpenContext={onOpenContext}
                 onControlGroup={webReadOnly ? undefined : onControlGroup}
                 onOpenSettings={onOpenSettings}
@@ -428,6 +432,7 @@ export function AppShell({
                       mobileAppHeaderReserved={!webReadOnly && codexVoice.controller.isEngaged}
                       selectedGroupId={selectedGroupId}
                       selectedGroupRunning={selectedGroupRunning}
+                      selectedGroupRuntimeStatus={selectedGroupRuntimeStatus}
                       selectedGroupActorsHydrating={selectedGroupActorsHydrating}
                       selectedGroupActorStatusProvisional={selectedGroupActorStatusProvisional}
                       groupLabelById={groupLabelById}
@@ -503,6 +508,15 @@ export function AppShell({
           groupId={selectedGroupId}
           groups={orderedGroups}
           onOpenAccount={onOpenAccount}
+          onOpenExistingSessions={(targetGroupId, closeConnections) =>
+            // A pending edit may hold the workbench; on cancel the connections dialog stays open.
+            requestWorkspaceNavigation(() => {
+              if (!canOpenExistingSessions(targetGroupId)) return;
+              closeConnections();
+              onSelectGroup(targetGroupId);
+              useModalStore.getState().openExistingSessions(targetGroupId);
+            })
+          }
         />
         <CodexVoiceOverlays
           voice={codexVoice}

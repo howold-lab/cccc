@@ -9,11 +9,11 @@
 :root[data-ui-style="lcd"] {
   /* One lap of the busy ring. RuntimeDock reads it to align newly moving rings. */
   --lcd-ring-lap: 2s;
-  --lcd-ring-head: var(--lcd-ink);
+  --lcd-ring-head: var(--lcd-ink, var(--color-text-primary));
 }
 
 :root[data-ui-style="lcd"].dark {
-  --lcd-ring-head: var(--lcd-ink-strong);
+  --lcd-ring-head: var(--lcd-ink-strong, var(--color-text-primary));
 }
 
 /* ---- Member tiles: header row, "+N" list and phone dock ---- */

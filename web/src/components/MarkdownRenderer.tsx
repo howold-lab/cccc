@@ -14,7 +14,8 @@ import { copyTextToClipboard } from "../utils/copy";
 import { activateMermaidBlocks, isMermaidFenceLanguage, toggleMermaidView } from "../utils/mermaid";
 import { useModalA11y } from "../hooks/useModalA11y";
 import { useChatObscuringView } from "../hooks/useChatObscuringView";
-import type { MessageMentionToken } from "../utils/mentionHighlight";
+import type { MessageMentionToken, MessageTaskToken } from "../utils/mentionHighlight";
+import { useScrimEntry } from "./ui/useScrimEntry";
 
 const copyIconMarkup = renderToStaticMarkup(
   <CopyIcon className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />,
@@ -61,6 +62,7 @@ function MermaidPreviewDialog({
   const [copied, setCopied] = useState(false);
   const titleId = useId();
   const { modalRef } = useModalA11y(true, onClose);
+  const scrimRef = useScrimEntry<HTMLDivElement>();
   useChatObscuringView(true);
 
   useEffect(() => {
@@ -77,6 +79,7 @@ function MermaidPreviewDialog({
     <FloatingPortal>
       <div className="fixed inset-0 z-[90] flex items-center justify-center sm:p-4">
         <div
+          ref={scrimRef}
           className="absolute inset-0 glass-overlay"
           onPointerDown={onClose}
           aria-hidden="true"
@@ -168,6 +171,8 @@ interface MarkdownRendererProps {
   onRendered?: () => void;
   /** References to mark in text, as `getMessageMentionTokens` returns them. */
   mentionTokens?: readonly MessageMentionToken[];
+  /** Existing group tasks to mark in message text; omitted on non-message surfaces. */
+  taskTokens?: readonly MessageTaskToken[];
   /** Only message text with a validated workspace scope may expose path actions. */
   pathRoot?: string;
 }
@@ -181,6 +186,7 @@ export function MarkdownRenderer({
   resolveUrl,
   onRendered,
   mentionTokens,
+  taskTokens,
   pathRoot,
 }: MarkdownRendererProps) {
   const { t } = useTranslation(["chat", "common"]);
@@ -345,7 +351,7 @@ export function MarkdownRenderer({
           '<div class="mermaid-status" data-cccc-mermaid-status role="status">' +
           escapedRendering +
           "</div>" +
-          '<div class="mermaid-render-target" data-cccc-mermaid-target role="button" tabindex="0" aria-label="' +
+          '<div class="mermaid-render-target" data-cccc-mermaid-target data-press-static role="button" tabindex="0" aria-label="' +
           escapedExpandDiagram +
           '" title="' +
           escapedExpandDiagram +
@@ -399,8 +405,8 @@ export function MarkdownRenderer({
   ]);
 
   const htmlContent = useMemo(() => {
-    return md.render(content || "", { mentionTokens, pathRoot });
-  }, [md, content, mentionTokens, pathRoot]);
+    return md.render(content || "", { mentionTokens, pathRoot, taskTokens });
+  }, [md, content, mentionTokens, pathRoot, taskTokens]);
   // Mermaid renders into this subtree imperatively. Keep the prop object stable so unrelated parent
   // renders do not make React replace the subtree and reset completed diagrams back to "pending".
   const renderedHtml = useMemo(() => ({ __html: htmlContent }), [htmlContent]);

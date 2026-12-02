@@ -1,18 +1,18 @@
 use super::*;
-use cccc_contracts::{ActorRuntime, CodexVoiceAnalystSettings};
+use cccc_contracts::{ActorRuntime, AgentRuntimeSettings};
 use serde_json::json;
 
 #[test]
 fn rejects_invalid_runtime_inputs() {
     assert!(
-        normalize(CodexVoiceAnalystSettings {
+        normalize(AgentRuntimeSettings {
             command: vec!["codex".into(), "".into()],
             ..Default::default()
         })
         .is_err()
     );
     assert!(
-        normalize(CodexVoiceAnalystSettings {
+        normalize(AgentRuntimeSettings {
             profile_id: "bad/profile".into(),
             ..Default::default()
         })
@@ -45,7 +45,7 @@ fn rejects_invalid_runtime_inputs() {
 
 #[test]
 fn normalizes_the_shared_runtime_command() {
-    let normalized = normalize(CodexVoiceAnalystSettings {
+    let normalized = normalize(AgentRuntimeSettings {
         command: vec![" codex ".into(), " --search ".into()],
         ..Default::default()
     })
@@ -98,6 +98,53 @@ fn new_precise_runtimes_share_voice_admission_without_changing_native_defaults()
     ] {
         assert!(supports_structured_runtime(runtime, RuntimeMode::Acp));
         assert!(!supports_structured_runtime(runtime, RuntimeMode::Default));
+    }
+}
+
+#[test]
+fn qoder_and_vibe_use_explicit_acp_in_chet_and_only_qoder_is_available_to_the_secretary() {
+    use cccc_contracts::RuntimeMode;
+
+    for runtime in [ActorRuntime::Qoder, ActorRuntime::Vibe] {
+        assert!(!supports_structured_runtime(runtime, RuntimeMode::Default));
+        assert!(supports_structured_runtime(runtime, RuntimeMode::Acp));
+        assert!(!crate::voice_secretary_settings::supports_runtime(
+            runtime,
+            RuntimeMode::Default
+        ));
+    }
+    assert!(crate::voice_secretary_settings::supports_runtime(
+        ActorRuntime::Qoder,
+        RuntimeMode::Acp
+    ));
+    assert!(!crate::voice_secretary_settings::supports_runtime(
+        ActorRuntime::Vibe,
+        RuntimeMode::Acp
+    ));
+}
+
+#[test]
+fn vibe_storage_selectors_change_chet_resume_identity() {
+    let baseline = ResolvedAgentRuntime {
+        runtime: ActorRuntime::Vibe,
+        runtime_mode: cccc_contracts::RuntimeMode::Acp,
+        command: vec!["vibe-acp".into()],
+        environment: BTreeMap::new(),
+    };
+    for (name, value) in [
+        ("VIBE_HOME", "/tmp/vibe-profile"),
+        (
+            "VIBE_SESSION_LOGGING__SAVE_DIR",
+            "/tmp/vibe-alternate-sessions",
+        ),
+        (
+            "VIBE_SESSION_LOGGING",
+            r#"{"save_dir":"/tmp/other-sessions"}"#,
+        ),
+    ] {
+        let mut changed = baseline.clone();
+        changed.environment.insert(name.into(), value.into());
+        assert!(runtime_identity_changed(&baseline, &changed), "{name}");
     }
 }
 
@@ -195,7 +242,7 @@ fn kilo_identity_tracks_its_own_storage_not_transient_server_credentials() {
         .insert("KILO_DB".into(), "/tmp/kilo-b.db".into());
     assert!(runtime_identity_changed(&baseline, &changed));
     assert!(
-        normalize(CodexVoiceAnalystSettings {
+        normalize(AgentRuntimeSettings {
             runtime: ActorRuntime::Kilo,
             ..Default::default()
         })
@@ -359,7 +406,7 @@ fn resolves_the_same_runtime_profile_shape_used_by_actors() {
         .expect("profile secrets");
     let resolved = resolve(
         &home,
-        &CodexVoiceAnalystSettings {
+        &AgentRuntimeSettings {
             profile_id: "voice-codex".into(),
             ..Default::default()
         },
@@ -394,7 +441,7 @@ fn rejects_a_profile_until_its_runtime_has_a_voice_adapter() {
         .expect("save profile");
     let error = resolve(
         &home,
-        &CodexVoiceAnalystSettings {
+        &AgentRuntimeSettings {
             profile_id: "cline".into(),
             ..Default::default()
         },
@@ -416,7 +463,7 @@ fn antigravity_profiles_admit_only_acp_and_use_the_managed_provider_home() {
             None,
         ).expect("save profile");
     };
-    let settings = CodexVoiceAnalystSettings {
+    let settings = AgentRuntimeSettings {
         profile_id: "agy".into(),
         ..Default::default()
     };
@@ -452,11 +499,7 @@ fn native_acp_voice_profiles_resolve_mode_and_preserve_private_configuration() {
     let temp = tempfile::tempdir().expect("tempdir");
     let home = HomeLayout::from_path(temp.path().join("home")).expect("home");
     let profiles = ProfileStore::new(home.clone()).expect("profiles");
-    for runtime in [
-        ActorRuntime::Copilot,
-        ActorRuntime::Devin,
-        ActorRuntime::Cursor,
-    ] {
+    for runtime in [ActorRuntime::Copilot, ActorRuntime::Devin] {
         for mode in ["default", "acp"] {
             profiles
                 .upsert(
@@ -467,7 +510,7 @@ fn native_acp_voice_profiles_resolve_mode_and_preserve_private_configuration() {
                     None,
                 )
                 .expect("save");
-            let settings = CodexVoiceAnalystSettings {
+            let settings = AgentRuntimeSettings {
                 profile_id: "native-acp".into(),
                 ..Default::default()
             };

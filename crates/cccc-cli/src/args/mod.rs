@@ -44,7 +44,7 @@ pub struct WebArgs {
 
 #[derive(Debug, Args)]
 pub struct SetupArgs {
-    /// Runtime to set up; omit to set up the supported runtimes.
+    /// Runtime to set up; omit to list each runtime without writing anything.
     #[arg(long)]
     pub runtime: Option<String>,
     /// Project directory whose MCP configuration to prepare.
@@ -254,10 +254,13 @@ pub enum DirectAction {
     },
     /// Stop the standalone collaboration listener.
     Stop,
-    /// Create a permanent invitation. Each joining Group requires approval.
+    /// Create a single-use invitation valid for 30 minutes.
     Invite {
         /// Target Group ID.
         group_id: String,
+        /// Create a reusable invitation with no expiry. Each joining Group requires approval.
+        #[arg(long)]
+        permanent: bool,
     },
     /// Read the invitation from standard input, keeping it out of shell history.
     Join {
@@ -371,6 +374,9 @@ pub enum RuntimeAction {
         #[command(subcommand)]
         action: HermesAction,
     },
+    /// Internal: record Antigravity lifecycle hook state from stdin.
+    #[command(name = "antigravity-hook", hide = true)]
+    AntigravityHook,
 }
 
 #[derive(Debug, Subcommand)]
@@ -442,6 +448,14 @@ mod tests {
                 .command,
             Some(CommandKind::Reach {
                 action: ReachAction::Install
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["cccc", "runtime", "antigravity-hook"])
+                .expect("antigravity hook")
+                .command,
+            Some(CommandKind::Runtime {
+                action: RuntimeAction::AntigravityHook
             })
         ));
     }
